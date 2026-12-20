@@ -348,6 +348,26 @@ fn cli_session_signature(
     )
 }
 
+pub(crate) fn event_directory(cfg: &Config, scfg: &SourceConfig) -> PathBuf {
+    scfg.options
+        .get("state_dir")
+        .and_then(Value::as_str)
+        .map(expand_tilde)
+        .unwrap_or_else(|| cfg.session_state_dir.clone())
+}
+
+pub(crate) fn event_files(state_dir: &Path) -> impl Iterator<Item = (String, PathBuf)> {
+    fs::read_dir(state_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path().join("events.jsonl");
+            path.is_file()
+                .then(|| (entry.file_name().to_string_lossy().into_owned(), path))
+        })
+}
+
 fn live_session_signatures(
     src: &Path,
     state_dir: &Path,
@@ -371,14 +391,8 @@ fn live_session_signatures(
             updated_by_id.insert(id, upd);
         }
     }
-    if let Ok(entries) = fs::read_dir(state_dir) {
-        for entry in entries.flatten() {
-            let ev = entry.path().join("events.jsonl");
-            if ev.is_file() {
-                let sid = entry.file_name().to_string_lossy().into_owned();
-                updated_by_id.entry(sid).or_insert(None);
-            }
-        }
+    for (sid, _) in event_files(state_dir) {
+        updated_by_id.entry(sid).or_insert(None);
     }
     Some(
         updated_by_id
@@ -953,27 +967,9 @@ impl WatchedSource for CopilotCliSource {
                 parts.push(format!("c{suffix}:{}:{}", file_mtime_ns(&st), st.len()));
             }
         }
-        let state_dir = scfg
-            .options
-            .get("state_dir")
-            .and_then(|v| v.as_str())
-            .map(expand_tilde)
-            .unwrap_or_else(|| cfg.session_state_dir.clone());
+        let state_dir = event_directory(cfg, scfg);
         let mut event_hash = Sha256::new();
-        let mut event_entries: Vec<(String, PathBuf)> = fs::read_dir(&state_dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| {
-                let p = e.path().join("events.jsonl");
-                if p.is_file() {
-                    Some((e.file_name().to_string_lossy().into_owned(), p))
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let mut event_entries: Vec<_> = event_files(&state_dir).collect();
         event_entries.sort_by(|a, b| a.0.cmp(&b.0));
         let mut event_count = 0usize;
         for (name, p) in event_entries {
@@ -1016,12 +1012,7 @@ impl WatchedSource for CopilotCliSource {
         let Some(src) = scfg.roots.first() else {
             return Ok(counts);
         };
-        let state_dir = scfg
-            .options
-            .get("state_dir")
-            .and_then(|v| v.as_str())
-            .map(expand_tilde)
-            .unwrap_or_else(|| cfg.session_state_dir.clone());
+        let state_dir = event_directory(cfg, scfg);
         let artifact_states = session_artifact_states(&state_dir);
         let sigs = load_file_signatures(conn, "cli:")?;
 
@@ -1087,13 +1078,8 @@ impl WatchedSource for CopilotCliSource {
                 }
             }
 
-            if let Ok(entries) = fs::read_dir(&state_dir) {
-                for entry in entries.flatten() {
-                    if entry.path().join("events.jsonl").is_file() {
-                        let sid = entry.file_name().to_string_lossy().into_owned();
-                        sessions.entry(sid).or_insert(None);
-                    }
-                }
+            for (sid, _) in event_files(&state_dir) {
+                sessions.entry(sid).or_insert(None);
             }
 
             let mut seen = 0usize;

@@ -815,6 +815,43 @@ async fn late_cli_events_refresh_usage_and_outcome_without_new_turns() {
 }
 
 #[tokio::test]
+async fn copilot_health_uses_the_configured_database_and_event_directory() {
+    let tmp = tempdir().unwrap();
+    let (store, logs) = seed_copilot_cli_fixture(tmp.path());
+    let missing = tmp.path().join("missing");
+    let empty = tmp.path().join("empty");
+    fs::create_dir_all(empty.join("new")).unwrap();
+    fs::write(empty.join("new/events.jsonl"), "").unwrap();
+    for (database, directory, event_state, health) in [
+        (&missing, &missing, "missing", "missing"),
+        (&missing, &empty, "empty", "missing"),
+        (&missing, &logs, "present", "detected"),
+        (&store, &missing, "missing", "detected"),
+        (&store, &logs, "present", "detected"),
+    ] {
+        let mut cfg = Config::for_data_dir(tmp.path().join("archive"));
+        disable_all_sources(&mut cfg);
+        let mut source = SourceConfig::new("copilot_cli");
+        source.roots.push(database.clone());
+        source.options.insert("state_dir".into(), json!(directory));
+        cfg.source_overrides.insert(source.key.clone(), source);
+        let app = build_router(AppState::new(cfg).unwrap());
+        let (status, sources) = send_json(&app, "GET", "/api/sources", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let cli = sources
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|source| source["key"] == "copilot_cli")
+            .unwrap();
+        assert_eq!(cli["roots"], json!([database, directory]));
+        assert_eq!(cli["root_status"][1]["state"], event_state);
+        assert_eq!(cli["health"], health, "{cli}");
+        assert_eq!(cli["exists"], health == "detected");
+    }
+}
+
+#[tokio::test]
 async fn qualified_repos_keep_same_title_sessions_and_costs_separate() {
     let tmp = tempdir().unwrap();
     let mut cfg = Config::for_data_dir(tmp.path().join("archive"));
@@ -851,6 +888,20 @@ async fn qualified_repos_keep_same_title_sessions_and_costs_separate() {
     let res = state.ingest.ingest_all(false, true, None).unwrap();
     assert_eq!(res["added"], 2, "{res}");
     let app = build_router(state.clone());
+    let (_, health) = send_json(&app, "GET", "/api/health", None).await;
+    let cli = health["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["key"] == "copilot_cli")
+        .unwrap();
+    assert_eq!(cli["indexed"], 2);
+    assert_eq!(cli["exists"], true);
+    assert_eq!(cli["health"], "healthy", "{cli}");
+    assert_eq!(cli["root_status"][0]["kind"], "database");
+    assert_eq!(cli["root_status"][0]["state"], "missing");
+    assert_eq!(cli["root_status"][1]["kind"], "events");
+    assert_eq!(cli["root_status"][1]["state"], "present");
     let (_, facets) = send_json(&app, "GET", "/api/facets", None).await;
     assert_eq!(facets["repositories"].as_array().unwrap().len(), 2);
     let (_, usage) = send_json(&app, "GET", "/api/usage", None).await;
@@ -917,6 +968,121 @@ async fn qualified_repos_keep_same_title_sessions_and_costs_separate() {
         mark::sources::repo_from_cwd(Some("core"), Some("/work/south/core")).as_deref(),
         Some("/work/south/core")
     );
+}
+
+#[tokio::test]
+async fn search_orders_all_matches_before_paging() {
+    let tmp = tempdir().unwrap();
+    let mut cfg = Config::for_data_dir(tmp.path());
+    disable_all_sources(&mut cfg);
+    let state = AppState::new(cfg).unwrap();
+    let chats: Vec<_> = (0..10)
+        .map(|index| {
+            let (title, text) = match index {
+                0 => ("Deploy plan".to_string(), "deploy ".repeat(8)),
+                9 => (
+                    "A new release".to_string(),
+                    "Before we deploy confirm the new release has passed every check".to_string(),
+                ),
+                _ => (format!("Report {index}"), "deploy changes".to_string()),
+            };
+            json!({
+                "id":format!("sort-{index}"), "title":title, "current_node":"prompt",
+                "mapping":{"prompt":{"message":{"author":{"role":"user"},"content":text}}}
+            })
+        })
+        .collect();
+    let data = serde_json::to_vec(&chats).unwrap();
+    let imported = state
+        .ingest
+        .import_export("conversations.json", &data, true, None)
+        .unwrap();
+    assert_eq!(imported["added"], 10);
+    state
+        .db
+        .conn()
+        .unwrap()
+        .execute(
+            "UPDATE sessions SET updated_at = CASE id
+             WHEN 'chatgpt-sort-0' THEN '2026-12-01T00:00:00Z'
+             WHEN 'chatgpt-sort-9' THEN NULL ELSE '2026-12-02T00:00:00Z' END,
+         created_at = '2026-12-03T00:00:00Z',
+         turn_count = CASE id WHEN 'chatgpt-sort-9' THEN 8 ELSE 1 END",
+            [],
+        )
+        .unwrap();
+    let mcp = McpServer::from_search(Arc::clone(&state.search));
+    assert!(
+        mcp.search_history("deploy", "keyword", 1, None, None)
+            .unwrap()
+            .contains("chatgpt-sort-0")
+    );
+    assert!(
+        mcp.list_recent(1, None, None)
+            .unwrap()
+            .contains("chatgpt-sort-9")
+    );
+    let app = build_router(state);
+    let (_, default_search) = send_json(
+        &app,
+        "GET",
+        "/api/search?q=deploy&mode=keyword&limit=1",
+        None,
+    )
+    .await;
+    assert_eq!(default_search["results"][0]["id"], "chatgpt-sort-0");
+    assert!(
+        default_search["results"][0]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("<mark>")
+    );
+    let (_, browse) = send_json(&app, "GET", "/api/search?limit=1", None).await;
+    assert_eq!(browse["results"][0]["id"], "chatgpt-sort-9");
+    for (sort, first) in [
+        ("recent", 9),
+        ("relevance", 0),
+        ("oldest", 0),
+        ("turns", 9),
+        ("title", 9),
+    ] {
+        let uri = format!("/api/search?mode=keyword&q=deploy&sort={sort}");
+        let (_, page) = send_json(&app, "GET", &format!("{uri}&limit=1"), None).await;
+        assert_eq!(
+            page["results"][0]["id"],
+            format!("chatgpt-sort-{first}"),
+            "{sort}"
+        );
+        let (_, all) = send_json(&app, "GET", &format!("{uri}&limit=10"), None).await;
+        assert_eq!(all["count"], 10);
+        assert_eq!(page["results"][0], all["results"][0], "{sort}");
+        let (_, more) = send_json(&app, "GET", &format!("{uri}&limit=4"), None).await;
+        assert_eq!(
+            more["results"].as_array().unwrap(),
+            &all["results"].as_array().unwrap()[..4],
+            "{sort}"
+        );
+    }
+    for query in ["", "q=%22deploy%22&", "q=deploy&mode=hybrid&"] {
+        let (_, page) = send_json(
+            &app,
+            "GET",
+            &format!("/api/search?{query}sort=recent&limit=3"),
+            None,
+        )
+        .await;
+        let ids: Vec<_> = page["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            ["chatgpt-sort-9", "chatgpt-sort-1", "chatgpt-sort-2"],
+            "{query}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -989,7 +1155,9 @@ async fn ranked_collection_preview_and_ask_use_visible_overrides() {
         &app,
         "POST",
         "/api/collections",
-        Some(json!({"name":"Skew", "rule":rule})),
+        Some(
+            json!({"name":"Skew", "rule":rule, "description":"Clock", "icon":"S", "color":"cyan"}),
+        ),
     )
     .await;
     assert_eq!(code, StatusCode::OK);
@@ -1029,6 +1197,27 @@ async fn ranked_collection_preview_and_ask_use_visible_overrides() {
     let events = answer.as_str().unwrap();
     assert!(events.contains("chatgpt-postgres"), "{events}");
     assert!(!events.contains("chatgpt-clockskewguard"), "{events}");
+
+    let (code, renamed) = send_json(&app, "PATCH", &path, Some(json!({"name":"Renamed"}))).await;
+    assert_eq!(code, StatusCode::OK, "{renamed}");
+    assert_eq!(renamed["name"], "Renamed");
+    assert_eq!(renamed["rule"], saved["rule"]);
+    assert_eq!(renamed["description"], "Clock");
+    let (code, _) = send_json(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({"rule":null, "description":null, "icon":null, "color":null})),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+    let (_, manual) = send_json(&app, "GET", &path, None).await;
+    for field in ["rule", "description", "icon", "color"] {
+        assert_eq!(manual.get(field), Some(&Value::Null), "{field}");
+    }
+    assert_eq!(manual["membership_policy"]["kind"], "manual");
+    assert_eq!(manual["count"], 1);
+    assert_eq!(manual["members"][0]["id"], "chatgpt-postgres");
 }
 
 #[tokio::test]

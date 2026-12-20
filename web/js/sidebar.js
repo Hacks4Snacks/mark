@@ -50,6 +50,7 @@ export async function loadFacets() {
 }
 
 export function syncFilterUI() {
+  $("#showHidden").checked = state.showHidden;
   $$("#sourceFilters .chip").forEach((c) => c.classList.toggle("active", c.dataset.source === state.source));
   $$("#repoFilters .facet").forEach((c) => c.classList.toggle("active", c.dataset.repo === state.repo));
   $$("#tagFilters .chip").forEach((c) => c.classList.toggle("active", state.tags.has(c.dataset.tag)));
@@ -112,6 +113,11 @@ function indexHTML(index) {
 
 function sourceHTML(source) {
   const history = source.history || {};
+  const inputs = (source.root_status || []).map(root => {
+    const label = root.kind === "database" ? "Session database" : root.kind === "events" ? "Event directory" : "";
+    const optional = label && source.exists && ["missing", "empty"].includes(root.state);
+    return `<li>${label ? `<strong>${label}</strong>` : ""}<code>${esc(root.path)}</code>${badge(root.state, root.state === "present" || optional ? "neutral" : "warning")}${root.error ? `<span>${esc(root.error)}</span>` : ""}</li>`;
+  });
   const names = { healthy: "Scanned", detected: "Detected / not yet scanned", missing: "Missing roots", disabled: "Disabled", degraded: "Partial roots", error: "Error", import: "Import only" };
   const tone = source.health === "healthy" ? "good" : ["error", "degraded", "missing"].includes(source.health) ? "warning" : "neutral";
   const results = Object.entries(history.result || {}).map(([key, count]) => `${number(count)} ${key}`).join(" · ");
@@ -126,7 +132,7 @@ function sourceHTML(source) {
     ])}
     ${source.configuration_changed ? `<p class="health-help">Configuration changed; historical results do not describe the new paths/options.</p>` : ""}
     ${results ? `<p class="health-help">Last attempt counts: ${esc(results)}</p>` : ""}
-    <ul class="health-roots">${(source.root_status || []).map(root => `<li><code>${esc(root.path)}</code>${badge(root.state, root.state === "present" ? "neutral" : "warning")}${root.error ? `<span>${esc(root.error)}</span>` : ""}</li>`).join("")}</ul>
+    <ul class="health-roots">${inputs.join("")}</ul>
     ${source.kind !== "import" && !source.roots.length ? `<p class="health-help">No roots found by discovery or configuration.</p>` : ""}
     ${source.error ? `<pre class="health-error">${esc(source.error)}</pre>` : ""}
     <p class="health-help">${esc(source.action)}</p>

@@ -7,7 +7,7 @@ export const PAGE_SIZE = 50;
 export const state = {
   q: "",
   mode: "hybrid",
-  sort: "recent",
+  sort: "relevance",
   source: null,
   repo: null,
   tags: new Set(),

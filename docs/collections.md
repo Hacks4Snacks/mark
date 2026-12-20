@@ -38,6 +38,14 @@ A collection can be:
 - **Auto-updating** — has a rule (and may also have manual pins/exclusions).
 - **Manual** — no rule; it's exactly the sessions you added by hand.
 
+To switch to a manual collection, choose **Edit filters**, clear the rule and
+save. Sessions included only by the rule drop out; manual pins stay. Clearing
+the description or icon also persists after reopening the collection.
+
+For `PATCH /api/collections/{id}`, omit a field to leave it unchanged. Send
+`null` to clear `rule`, `description`, `icon` or `color`. A name-only update
+does not change membership.
+
 ## Creating a collection
 
 ### From a search (auto-updating)

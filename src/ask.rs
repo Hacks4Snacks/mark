@@ -597,31 +597,16 @@ impl AskService {
         };
         let sort = if plan.intent == "duration" {
             "duration"
-        } else {
+        } else if plan.recency == "latest" || plan.retrieval_query.is_empty() {
             "recent"
+        } else {
+            "relevance"
         };
         let limit = self.cfg.ask_max_candidate_passages;
-        let mut rows = if !plan.retrieval_query.is_empty() {
-            self.search
-                .search(&plan.retrieval_query, "hybrid", &scope, sort, limit)
-                .unwrap_or_default()
-        } else {
-            self.search.browse(&scope, sort, limit).unwrap_or_default()
-        };
-
-        if plan.recency == "latest" {
-            rows.sort_by(|a, b| {
-                let ta = a
-                    .get("updated_at")
-                    .or_else(|| a.get("created_at"))
-                    .and_then(|v| v.as_str());
-                let tb = b
-                    .get("updated_at")
-                    .or_else(|| b.get("created_at"))
-                    .and_then(|v| v.as_str());
-                utc_ts(tb).total_cmp(&utc_ts(ta))
-            });
-        }
+        let rows = self
+            .search
+            .search(&plan.retrieval_query, "hybrid", &scope, sort, limit)
+            .unwrap_or_default();
 
         let source_limit = self
             .cfg

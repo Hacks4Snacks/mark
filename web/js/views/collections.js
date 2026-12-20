@@ -53,7 +53,7 @@ export function currentRule() {
   if (state.tags.size) rule.tags = [...state.tags];
   if (state.dateFrom) rule.date_from = state.dateFrom;
   if (state.dateTo) rule.date_to = state.dateTo;
-  if (state.sort && state.sort !== "recent") rule.sort = state.sort;
+  if (state.sort && !["recent", "relevance"].includes(state.sort)) rule.sort = state.sort;
   return rule;
 }
 
@@ -688,7 +688,7 @@ export async function saveCollection() {
     description: $("#collDescription").value.trim() || null,
     color: selectedDialogColor(),
     pinned: $("#collPinned").checked,
-    rule: rule ?? {},
+    rule,
   };
   try {
     let coll;

@@ -3,7 +3,7 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
 use crate::db::{Db, TempIdTable};
-use crate::search::row_to_json_map;
+use crate::search::{row_to_json_map, session_order};
 
 pub fn list_rows(db: &Db) -> Result<Vec<Value>> {
     let conn = db.conn()?;
@@ -146,16 +146,7 @@ pub fn session_rows(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let order = match sort {
-        "oldest" => {
-            "COALESCE(s.updated_at, s.created_at) IS NULL, julianday(COALESCE(s.updated_at, s.created_at)) ASC, s.id"
-        }
-        "turns" => "s.turn_count DESC, s.id",
-        "title" => "s.title COLLATE NOCASE ASC, s.id",
-        _ => {
-            "COALESCE(s.updated_at, s.created_at) IS NULL, julianday(COALESCE(s.updated_at, s.created_at)) DESC, s.id"
-        }
-    };
+    let order = session_order(sort);
     let conn = db.conn()?;
     let tbl = TempIdTable::text(&conn, ids.iter().map(String::as_str))?;
     let mut sql = format!(

@@ -254,6 +254,7 @@ function renderDetail(s) {
       // Hidden sessions stay reachable here, but counts/facets shift, so refresh.
       loadStats();
       loadFacets();
+      doSearch(true, { keepView: true });
       renderDetail(s);
     } catch (e) { toast(e.message, true); }
   });

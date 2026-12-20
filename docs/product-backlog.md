@@ -30,14 +30,14 @@ checks exposed the gaps below. Search tests used `builtin-hash`, with Ask
 reranking disabled. Transformer relevance and Ollama generation were not
 benchmarked. Reproduce with synthetic data, not a personal archive.
 
-**Trust validation, 2026-12-20:** Both critical and all five high issues passed
-on synthetic data. `make qa` passed with and without default features (13 unit
-and 7 integration tests per build). `node --test tests/search-list.test.mjs`
-and the pricing registry check passed. Browser, HTTP and stdio MCP checks used
-isolated archives. The BGE checks below are fixture results, not a general
-relevance benchmark. The [upgrade test](../tests/integration.rs#L1035) covers
-the one-time refresh, including hidden status, manual tags and pins. Six medium
-issues remain open.
+**Trust validation, 2026-12-20:** All 13 issues passed on synthetic data: two
+critical, five high and six medium. `make qa` passed with and without default
+features (13 unit and 9 integration tests per build). All four tests in
+`node --test tests/search-list.test.mjs` and the pricing registry check passed.
+Browser, HTTP and stdio MCP checks used isolated archives. The BGE checks below
+are fixture results, not a general relevance benchmark. The
+[upgrade test](../tests/integration.rs#L1224) covers the one-time refresh,
+including hidden status, manual tags and pins.
 
 ### Critical
 
@@ -50,7 +50,7 @@ issues remain open.
   **Verified:** Zero results and Find citations with `builtin-hash` and local
   BGE. The login paraphrase still found the OAuth session. MCP reported no
   conversations for the absent term and labeled relative rank on a match.
-  [Search and Find tests](../tests/integration.rs#L441) / [BGE scores](../src/search.rs#L1837) / [Relevance filter](../src/search.rs#L360)
+  [Search and Find tests](../tests/integration.rs#L441) / [BGE scores](../src/search.rs#L1814) / [Relevance filter](../src/search.rs#L300)
 - [x] **FIX-02: Keep unrelated sessions out of smart collections.** Only one
   session contained `clockskewguard`, but its hybrid collection included six.
   Require relevance before applying the cap. Preview actual membership and
@@ -59,7 +59,7 @@ issues remain open.
   [configured default](../src/config.rs#L21) of 2,000.
   **Verified:** One match before overrides. After a pin and exclusion the
   preview, saved member, $1.25 total and scoped Ask agreed. Empty and capped
-  previews also passed. [Membership test](../tests/integration.rs#L923) / [Shared resolver](../src/collections.rs#L275)
+  previews also passed. [Membership test](../tests/integration.rs#L1089) / [Shared resolver](../src/collections.rs#L275)
 
 ### High
 
@@ -68,7 +68,7 @@ issues remain open.
   of $0.81. Price each model's usage before summing. Changing the final model
   must not change the total. Test cache reads and writes as well.
   **Verified:** $0.81 uncached and $0.7263 with cache and output tokens,
-  independent of the final model. [Per-model test](../src/sources/copilot_cli.rs#L1297) / [Late shutdown test](../tests/integration.rs#L777)
+  independent of the final model. [Per-model test](../src/sources/copilot_cli.rs#L1283) / [Late shutdown test](../tests/integration.rs#L777)
 - [x] **FIX-04: Honor pricing aliases at runtime.** `gpt-5.6` cost $0.125 for
   100,000 uncached input tokens instead of $0.50 at the reviewed rates. Resolve
   normalized aliases before broader family fallbacks. Test alias/canonical
@@ -95,37 +95,52 @@ issues remain open.
   separate filters, grouping, collections and cost totals for both projects.
   **Verified:** Two facets and cards, distinct collection totals ($0.50 and
   $0.80), and no merged matches for an ambiguous short name.
-  [Repository test](../tests/integration.rs#L818) / [Result grouping](../web/js/views/list.js#L90)
+  [Repository test](../tests/integration.rs#L855) / [Result grouping](../web/js/views/list.js#L96)
 
 ### Medium
 
-- [ ] **FIX-08: Make collection fields clearable.** A successful PATCH with
+- [x] **FIX-08: Make collection fields clearable.** A successful PATCH with
   `rule: null` and `description: null` retained both. Distinguish omitted fields
   from explicit nulls. Reloading after Clear must show a manual collection with
   its pins intact; renaming alone must preserve the rule.
-  [Dialog](../web/js/views/collections.js#L691) / [Patch handling](../src/api/collections.rs#L272)
-- [ ] **FIX-09: Restore Show hidden only.** The browser sends `hidden=1` (HTTP
-  400), while `hidden=true` works. Cover hide, list and unhide through the UI,
+  **Verified:** Rename preserved the rule. After Clear, Save and a browser
+  reload, only the pinned OAuth session remained and the description was empty.
+  [PATCH test](../tests/integration.rs#L1201) / [Nullable fields](../src/api/collections.rs#L34)
+- [x] **FIX-09: Restore Show hidden only.** The browser sent `hidden=1` (HTTP
+  400), while `hidden=true` worked. Cover hide, list and unhide through the UI,
   not just the [API test](../tests/integration.rs#L700).
-  [Request builder](../web/js/views/list.js#L33) / [Search parameters](../src/api/search.rs#L12)
-- [ ] **FIX-10: Respect the Ask setting in empty states.** With Ask disabled,
+  **Verified:** Hide removed the card on Back. Hidden-only returned HTTP 200
+  with one session; Unhide restored all six. Unhide also worked on an expanded
+  duplicate. [Hidden-only regression](../tests/search-list.test.mjs#L68)
+- [x] **FIX-10: Respect the Ask setting in empty states.** With Ask disabled,
   the first-run button was visible but did nothing. Check both the first-run
   and no-results screens with Ask on and off.
-  [Empty states](../web/js/views/list.js#L125) / [Ask guard](../web/js/views/ask.js#L24)
-- [ ] **FIX-11: Put results first in narrow windows.** With six sessions, the
+  **Verified:** Both actions stayed hidden when disabled and opened Ask when
+  enabled, including after a delayed status response.
+  [Empty-state regression](../tests/search-list.test.mjs#L84)
+- [x] **FIX-11: Put results first in narrow windows.** With six sessions, the
   first result started at 136px on a 1440px-wide screen, 705px at 880px,
   756px at 716px and 1,129px at 390px. Search modes disappeared below 921px.
   Collapse filters, retain mode selection, and show the first result without
-  scrolling at 390x820 and 716x851. [Responsive layout](../web/styles.css#L863)
-- [ ] **FIX-12: Report event-only Copilot sources accurately.** Sources reported
+  scrolling at 390x820 and 716x851.
+  **Verified:** With six sessions, the first card started at 260px (390x820),
+  223px (716x851) and 135px (1440x900). All three modes worked, the whole
+  first card fit and there was no horizontal overflow. Topic filtering and
+  Escape to collapse passed. [Responsive layout](../web/styles.css#L880)
+- [x] **FIX-12: Report event-only Copilot sources accurately.** Sources reported
   `missing` despite indexing two event logs without a session-store database.
   Show database and event-directory health separately and report usable inputs.
-  [Source health](../src/api/sources.rs#L233) / [Event discovery](../src/sources/copilot_cli.rs#L1100)
-- [ ] **FIX-13: Make the sort label match the results.** A nonempty keyword
+  **Verified:** Sources showed Scanned, two sessions, database missing and
+  event directory present. Also checked database only, both, neither and an
+  empty log. [Configured inputs](../tests/integration.rs#L818) / [Event-only scan](../tests/integration.rs#L891)
+- [x] **FIX-13: Make the sort label match the results.** A nonempty keyword
   query for `deploy` put an older hit ahead of a newer one under Most recent.
   Offer explicit Relevance and Most recent modes. Apply the selected ordering
   before limiting results and test stable ordering across pages.
-  [Sort control](../web/index.html#L77) / [Ranking and limit](../src/search.rs#L969)
+  **Verified:** Relevance placed Deploy history first and Most recent placed
+  Release notes first. With 65 hits, all five sorts kept the first 50 in
+  place after Load more, with no duplicates.
+  [Page ordering](../tests/integration.rs#L974) / [Selector regression](../tests/search-list.test.mjs#L99)
 
 ## Feature proposals
 
@@ -159,7 +174,7 @@ before any new agent integration ships.
   remaining questions and next steps. Let users select a token budget, inspect
   and redact the evidence, then copy or export Markdown with turn links.
   Require a deterministic offline path; local LLM synthesis is optional.
-  [Context building](../src/ask.rs#L702) / [Passage search](../src/search.rs#L1076) / [Markdown export](../src/exporting.rs#L8)
+  [Context building](../src/ask.rs#L687) / [Passage search](../src/search.rs#L1053) / [Markdown export](../src/exporting.rs#L8)
 - [ ] **FEAT-05: Selective MCP recall (P0, medium).** Start with
   `search_passages`, `search_solutions` and `get_context_pack`. Return structured,
   bounded evidence with session IDs, turns, dates, provenance and match reasons.

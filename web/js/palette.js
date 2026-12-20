@@ -146,7 +146,7 @@ async function render(q) {
   // only hit the index when the user has typed something worth searching
   if (q.trim().length >= 1) {
     try {
-      const params = new URLSearchParams({ q, mode: "hybrid", sort: "recent", limit: "6" });
+      const params = new URLSearchParams({ q, mode: "hybrid", sort: "relevance", limit: "6" });
       const data = await api("/api/search?" + params);
       if (token !== lastQueryToken) return; // a newer query superseded this one
       const sessions = (data.results || []).map((r) => ({

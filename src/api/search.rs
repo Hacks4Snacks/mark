@@ -30,7 +30,7 @@ fn default_mode() -> String {
     "hybrid".into()
 }
 fn default_sort() -> String {
-    "recent".into()
+    "relevance".into()
 }
 fn default_limit() -> usize {
     30

@@ -31,12 +31,26 @@ struct CollectionIn {
     pinned: bool,
 }
 
+fn patch_field<'de, Field, Decoder>(
+    decoder: Decoder,
+) -> Result<Option<Option<Field>>, Decoder::Error>
+where
+    Field: Deserialize<'de>,
+    Decoder: serde::Deserializer<'de>,
+{
+    Option::deserialize(decoder).map(Some)
+}
+
 #[derive(Debug, Deserialize)]
 struct CollectionPatch {
     name: Option<String>,
+    #[serde(default, deserialize_with = "patch_field")]
     description: Option<Option<String>>,
+    #[serde(default, deserialize_with = "patch_field")]
     icon: Option<Option<String>>,
+    #[serde(default, deserialize_with = "patch_field")]
     color: Option<Option<String>>,
+    #[serde(default, deserialize_with = "patch_field")]
     rule: Option<Option<CollectionRule>>,
     pinned: Option<bool>,
 }

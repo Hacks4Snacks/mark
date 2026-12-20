@@ -40,11 +40,8 @@ let shownMonitorError = null;
 let statusReady = false;
 let reindexInFlight = null;
 
-// Show the topbar Ask button only when the feature is enabled. It starts hidden
-// in the markup so a disabled feature never flashes before the first status poll.
 function applyAskVisibility() {
-  const btn = $("#askBtn");
-  if (btn) btn.hidden = !state.askEnabled;
+  $$('#askBtn, #results [data-act="ask"]').forEach(btn => { btn.hidden = !state.askEnabled; });
 }
 
 async function observeStatus(st) {
@@ -247,13 +244,27 @@ function setup() {
 
   $("#search").addEventListener("input", (e) => { state.q = e.target.value.trim(); run(); });
 
-  $$("#modeToggle button").forEach((b) =>
-    b.addEventListener("click", () => {
-      state.mode = b.dataset.mode;
-      $$("#modeToggle button").forEach((x) => x.classList.toggle("active", x === b));
+  $$("#modeToggle button").forEach((button) =>
+    button.addEventListener("click", () => {
+      state.mode = button.dataset.mode;
+      $$("#modeToggle button").forEach((option) => {
+        option.classList.toggle("active", option === button);
+        option.setAttribute("aria-pressed", String(option === button));
+      });
       run();
     })
   );
+
+  const filterToggle = $("#filterToggle");
+  filterToggle.addEventListener("click", () => {
+    filterToggle.setAttribute("aria-expanded", String(filterToggle.getAttribute("aria-expanded") !== "true"));
+  });
+  $(".sidebar").addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && filterToggle.offsetWidth && filterToggle.getAttribute("aria-expanded") === "true") {
+      filterToggle.setAttribute("aria-expanded", "false");
+      filterToggle.focus();
+    }
+  });
 
   $("#sortSelect").addEventListener("change", (e) => { state.sort = e.target.value; run(); });
 
@@ -287,6 +298,7 @@ function setup() {
     const { type, val } = chip.dataset;
     if (type === "source") state.source = null;
     else if (type === "repo") state.repo = null;
+    else if (type === "hidden") state.showHidden = false;
     else if (type === "tag") state.tags.delete(val);
     else if (type === "date") { state.dateFrom = ""; state.dateTo = ""; $("#dateFrom").value = ""; $("#dateTo").value = ""; }
     syncFilterUI(); run();
@@ -298,7 +310,7 @@ function setup() {
   $("#brandHome").addEventListener("click", () => {
     state.q = ""; $("#search").value = "";
     state.source = null; state.repo = null; state.tags.clear();
-    state.showHidden = false; if ($("#showHidden")) $("#showHidden").checked = false;
+    state.showHidden = false;
     syncFilterUI(); showList(); run();
   });
 

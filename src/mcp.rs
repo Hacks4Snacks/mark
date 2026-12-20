@@ -123,7 +123,7 @@ impl McpServer {
         };
         let results = self
             .search
-            .search(query, effective_mode, &scope, "recent", lim)?;
+            .search(query, effective_mode, &scope, "relevance", lim)?;
         if results.is_empty() {
             return Ok(format!("No conversations found for: {query:?}"));
         }

@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { state } from "../web/js/state.js";
 import { doSearch, run } from "../web/js/views/list.js";
+import { currentRule } from "../web/js/views/collections.js";
 
-test("only the newest search may change results, counts or errors", async (context) => {
+function setupList(context) {
+  const initial = { ...state };
   const nodes = new Map();
   const select = selector => {
     if (selector === "#loadMore") return null;
@@ -11,7 +13,12 @@ test("only the newest search may change results, counts or errors", async (conte
     return nodes.get(selector);
   };
   globalThis.document = { querySelector: select, querySelectorAll: () => [] };
-  context.after(() => { delete globalThis.document; });
+  context.after(() => { delete globalThis.document; Object.assign(state, initial); });
+  return select;
+}
+
+test("only the newest search may change results, counts or errors", async (context) => {
+  const select = setupList(context);
   const requests = [];
   context.mock.method(globalThis, "fetch", () => new Promise((resolve, reject) => {
     requests.push({ resolve, reject });
@@ -56,4 +63,62 @@ test("only the newest search may change results, counts or errors", async (conte
   requests[3].reject(new Error("late error"));
   await staleFilter;
   assert.deepEqual(view(), empty);
+});
+
+test("hidden-only uses the Boolean query parameter and exposes Unhide", async (context) => {
+  const select = setupList(context);
+  const requests = [];
+  context.mock.method(globalThis, "fetch", async path => {
+    requests.push(new URL(path, "http://localhost").searchParams.get("hidden"));
+    return Response.json({ results: [{ id: "session", title: "Review", source: "cli" }] });
+  });
+  for (const hidden of [true, false]) {
+    state.showHidden = hidden;
+    await doSearch(true, { keepView: true });
+    assert.equal(select("#results").innerHTML.includes('data-unhide="session"'), hidden);
+    assert.equal(select("#activeFilters").innerHTML.includes('data-type="hidden"'), hidden);
+  }
+  assert.deepEqual(requests, ["true", null]);
+});
+
+test("first-run and no-match Ask actions obey the feature flag", async (context) => {
+  const select = setupList(context);
+  context.mock.method(globalThis, "fetch", async () => Response.json({ results: [] }));
+  for (const enabled of [false, true]) {
+    state.askEnabled = enabled;
+    for (const query of ["", "missing"]) {
+      state.q = query;
+      await doSearch(true, { keepView: true });
+      const html = select("#results").innerHTML;
+      assert.match(html, query ? /No matches/ : /Scan my history/);
+      assert.equal(html.includes('data-act="ask">'), enabled);
+    }
+  }
+});
+
+test("visible sort matches the requested order while browsing, searching and loading more", async (context) => {
+  const select = setupList(context);
+  const requests = [];
+  context.mock.method(globalThis, "fetch", async path => {
+    requests.push(new URL(path, "http://localhost").searchParams.get("sort"));
+    return Response.json({ results: [{ id: "release", title: "Deploy", source: "cli" }] });
+  });
+  const check = async (expected, reset = true) => {
+    await doSearch(reset, { keepView: true });
+    assert.equal(requests.at(-1), expected);
+    assert.equal(select("#sortSelect").value, expected);
+    assert.equal(select('#sortSelect option[value="relevance"]').disabled, !state.q);
+  };
+  await check("recent");
+  state.q = "deploy";
+  await check("relevance");
+  assert.deepEqual(currentRule(), { q: "deploy" });
+  state.sort = "recent";
+  await check("recent");
+  state.limit += 50;
+  await check("recent", false);
+  state.sort = "oldest";
+  state.q = "";
+  await check("oldest");
+  assert.equal(select("#listTitle").textContent, "Oldest sessions");
 });

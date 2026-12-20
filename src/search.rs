@@ -253,7 +253,7 @@ fn make_snippet(content: &str, query: &str, width: usize) -> String {
 struct ChunkHit {
     chunk_id: i64,
     session_id: String,
-    snippet: Option<String>,
+    fts_rowid: Option<i64>,
     bm25: Option<f64>,
     similarity: Option<f32>,
 }
@@ -265,6 +265,7 @@ fn fuse_lists(lists: &[Vec<ChunkHit>]) -> (HashMap<i64, f64>, HashMap<i64, Chunk
         for (rank, item) in ranked.iter().enumerate() {
             *scores.entry(item.chunk_id).or_insert(0.0) += 1.0 / (RRF_K + rank as f64);
             let hit = meta.entry(item.chunk_id).or_insert_with(|| item.clone());
+            hit.fts_rowid = hit.fts_rowid.or(item.fts_rowid);
             hit.bm25 = hit.bm25.or(item.bm25);
             hit.similarity = hit.similarity.or(item.similarity);
         }
@@ -278,78 +279,17 @@ fn timestamp_value(v: Option<&str>) -> f64 {
         .unwrap_or(f64::NEG_INFINITY)
 }
 
-fn sort_results(mut results: Vec<Value>, sort: &str) -> Vec<Value> {
+pub(crate) fn session_order(sort: &str) -> &'static str {
     match sort {
-        "oldest" => {
-            results.sort_by(|a, b| {
-                let ka = a
-                    .get("updated_at")
-                    .or_else(|| a.get("created_at"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("~");
-                let kb = b
-                    .get("updated_at")
-                    .or_else(|| b.get("created_at"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("~");
-                ka.cmp(kb)
-            });
-        }
-        "turns" => {
-            results.sort_by(|a, b| {
-                let ta = a.get("turn_count").and_then(|v| v.as_i64()).unwrap_or(0);
-                let tb = b.get("turn_count").and_then(|v| v.as_i64()).unwrap_or(0);
-                tb.cmp(&ta)
-            });
-        }
+        "oldest" => "julianday(COALESCE(s.updated_at, s.created_at)) ASC NULLS LAST, s.id",
+        "turns" => "s.turn_count DESC, s.id",
         "duration" => {
-            results.sort_by(|a, b| {
-                let da_raw = a.get("duration_seconds").and_then(|v| v.as_f64());
-                let db_raw = b.get("duration_seconds").and_then(|v| v.as_f64());
-                let key = |r: &Value, raw: Option<f64>| {
-                    let is_none = raw.is_none();
-                    let neg_dur = -raw.unwrap_or(0.0);
-                    let neg_turns = -r.get("turn_count").and_then(|v| v.as_i64()).unwrap_or(0);
-                    let ts = r
-                        .get("updated_at")
-                        .or_else(|| r.get("created_at"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("~")
-                        .to_string();
-                    let id = r
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    (is_none, neg_dur, neg_turns, ts, id)
-                };
-                let ka = key(a, da_raw);
-                let kb = key(b, db_raw);
-                ka.0.cmp(&kb.0)
-                    .then_with(|| ka.1.total_cmp(&kb.1))
-                    .then_with(|| ka.2.cmp(&kb.2))
-                    .then_with(|| ka.3.cmp(&kb.3))
-                    .then_with(|| ka.4.cmp(&kb.4))
-            });
+            "s.duration_seconds DESC NULLS LAST, s.turn_count DESC, \
+                       julianday(COALESCE(s.updated_at, s.created_at)) ASC NULLS LAST, s.id"
         }
-        "title" => {
-            results.sort_by(|a, b| {
-                let ta = a
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_lowercase();
-                let tb = b
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_lowercase();
-                ta.cmp(&tb)
-            });
-        }
-        _ => {}
+        "title" => "s.title COLLATE NOCASE, s.id",
+        _ => "julianday(COALESCE(s.updated_at, s.created_at)) DESC NULLS LAST, s.id",
     }
-    results
 }
 
 #[inline]
@@ -539,7 +479,7 @@ impl SearchService {
     fn keyword_search(
         &self,
         query: &str,
-        limit: usize,
+        limit: Option<usize>,
         scope: &SessionScope,
         content_only: bool,
         one_per_session: bool,
@@ -548,7 +488,7 @@ impl SearchService {
         else {
             return Ok(Vec::new());
         };
-        if limit == 0 {
+        if limit == Some(0) {
             return Ok(Vec::new());
         }
         let conn = self.db.conn()?;
@@ -559,15 +499,16 @@ impl SearchService {
         let (where_sql, scope_params) =
             self.scope_where(scope, "s", id_tbl.as_ref().map(|t| t.name.as_str()))?;
         let mut sql = format!(
-            "SELECT search_index.chunk_id, search_index.session_id, \
-             snippet(search_index, 0, '\x02', '\x03', '...', 14) AS snip, \
-             bm25(search_index) AS score \
+            "SELECT search_index.chunk_id, search_index.session_id, search_index.rowid, \
+               bm25(search_index) AS score \
              FROM search_index JOIN sessions s ON s.id = search_index.session_id \
-             WHERE search_index MATCH ? AND {where_sql} ORDER BY score"
+               WHERE search_index MATCH ? AND {where_sql} ORDER BY score, s.id, search_index.chunk_id"
         );
         let mut params = vec![rusqlite::types::Value::Text(match_expr)];
         params.extend(scope_params);
-        if !one_per_session {
+        if let Some(limit) = limit
+            && !one_per_session
+        {
             sql.push_str(" LIMIT ?");
             params.push(rusqlite::types::Value::Integer(limit as i64));
         }
@@ -586,15 +527,33 @@ impl SearchService {
             results.push(ChunkHit {
                 chunk_id: row.get(0)?,
                 session_id: sid,
-                snippet: row.get(2)?,
+                fts_rowid: row.get(2)?,
                 bm25: row.get(3)?,
                 similarity: None,
             });
-            if results.len() >= limit {
+            if limit.is_some_and(|limit| results.len() >= limit) {
                 break;
             }
         }
         Ok(results)
+    }
+
+    fn keyword_snippets(&self, query: &str, row_ids: &[i64]) -> Result<HashMap<i64, String>> {
+        if row_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let Some(expr) = fts_query(query, None) else {
+            return Ok(HashMap::new());
+        };
+        let conn = self.db.conn()?;
+        let page = TempIdTable::integers(&conn, row_ids.iter().copied())?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT chunk_id, snippet(search_index, 0, '\x02', '\x03', '...', 14) \
+             FROM search_index WHERE search_index MATCH ? AND rowid IN (SELECT id FROM {})",
+            page.name
+        ))?;
+        let rows = stmt.query_map([expr], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     fn refresh_vector_cache(&self, guard: &mut VectorCache) -> Result<bool> {
@@ -658,10 +617,10 @@ impl SearchService {
     fn semantic_search(
         &self,
         query: &str,
-        limit: usize,
+        limit: Option<usize>,
         allowed_sessions: &HashSet<String>,
     ) -> Result<Vec<ChunkHit>> {
-        if allowed_sessions.is_empty() || limit == 0 {
+        if allowed_sessions.is_empty() || limit == Some(0) {
             return Ok(Vec::new());
         }
         let qvecs = self.embeddings.embed_texts(&[query])?;
@@ -709,16 +668,17 @@ impl SearchService {
         };
 
         retain_relevant(&mut scored, self.embeddings.embedder().meta(), query);
-        let k = limit.min(scored.len());
         let compare = |left: &(usize, f32), right: &(usize, f32)| {
             right
                 .1
                 .total_cmp(&left.1)
                 .then_with(|| guard.ids[left.0].cmp(&guard.ids[right.0]))
         };
-        if k < scored.len() {
-            scored.select_nth_unstable_by(k - 1, compare);
-            scored.truncate(k);
+        if let Some(limit) = limit
+            && limit < scored.len()
+        {
+            scored.select_nth_unstable_by(limit, compare);
+            scored.truncate(limit);
         }
         scored.sort_by(compare);
 
@@ -727,7 +687,7 @@ impl SearchService {
             .map(|(idx, similarity)| ChunkHit {
                 chunk_id: guard.ids[idx],
                 session_id: guard.sessions[idx].clone(),
-                snippet: None,
+                fts_rowid: None,
                 bm25: None,
                 similarity: Some(similarity),
             })
@@ -783,7 +743,7 @@ impl SearchService {
         let mut stmt = conn.prepare(&format!(
             "SELECT search_index.session_id, bm25(search_index) score \
              FROM search_index JOIN sessions s ON s.id = search_index.session_id \
-             WHERE search_index MATCH ? AND {where_sql} ORDER BY score"
+             WHERE search_index MATCH ? AND {where_sql} ORDER BY score, s.id, search_index.chunk_id"
         ))?;
         let refs: Vec<&dyn rusqlite::ToSql> =
             params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
@@ -920,18 +880,7 @@ impl SearchService {
     }
 
     pub fn browse(&self, scope: &SessionScope, sort: &str, limit: usize) -> Result<Vec<Value>> {
-        let order = match sort {
-            "oldest" => {
-                "COALESCE(s.updated_at, s.created_at) IS NULL, COALESCE(s.updated_at, s.created_at) ASC"
-            }
-            "turns" => "s.turn_count DESC",
-            "duration" => {
-                "s.duration_seconds IS NULL ASC, s.duration_seconds DESC, s.turn_count DESC, \
-                 COALESCE(s.updated_at, s.created_at) ASC, s.id ASC"
-            }
-            "title" => "s.title COLLATE NOCASE ASC",
-            _ => "COALESCE(s.updated_at, s.created_at) DESC",
-        };
+        let order = session_order(sort);
         let conn = self.db.conn()?;
         let id_tbl = match &scope.only_ids {
             Some(ids) => Some(TempIdTable::text(&conn, ids.iter().map(String::as_str))?),
@@ -966,6 +915,36 @@ impl SearchService {
         Ok(rows)
     }
 
+    fn match_page(
+        &self,
+        matches: &HashMap<String, (f64, i64)>,
+        sort: &str,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        if !matches!(sort, "recent" | "oldest" | "title" | "turns" | "duration") {
+            let mut ranked: Vec<_> = matches
+                .iter()
+                .map(|(id, &(score, _))| (id, score))
+                .collect();
+            ranked.sort_unstable_by(|left, right| {
+                right.1.total_cmp(&left.1).then_with(|| left.0.cmp(right.0))
+            });
+            return Ok(ranked
+                .into_iter()
+                .take(limit)
+                .map(|(id, _)| id.clone())
+                .collect());
+        }
+        let conn = self.db.conn()?;
+        let candidates = TempIdTable::text(&conn, matches.keys())?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT s.id FROM sessions s JOIN {} candidates ON candidates.id = s.id ORDER BY {} LIMIT ?",
+            candidates.name, session_order(sort)
+        ))?;
+        let ids = stmt.query_map([limit as i64], |row| row.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn search(
         &self,
         query: &str,
@@ -979,20 +958,21 @@ impl SearchService {
             return self.browse(scope, sort, limit);
         }
         let exact_phrase = has_quoted_phrase(q);
+        let lexical = lexical_input(q, mode);
         let kw = if exact_phrase || matches!(mode, "hybrid" | "keyword") {
             self.keyword_search(
-                &lexical_input(q, mode),
-                if exact_phrase { limit } else { limit * 6 },
+                &lexical,
+                None,
                 scope,
                 false,
-                exact_phrase,
+                exact_phrase || mode == "keyword",
             )?
         } else {
             Vec::new()
         };
         let sem = if !exact_phrase && matches!(mode, "hybrid" | "semantic") {
             let allowed = self.scoped_session_ids(scope)?;
-            self.semantic_search(q, limit * 6, &allowed)?
+            self.semantic_search(q, None, &allowed)?
         } else {
             Vec::new()
         };
@@ -1003,34 +983,31 @@ impl SearchService {
             let sid = &meta[&cid].session_id;
             let replace = by_session
                 .get(sid)
-                .is_none_or(|(prev_score, _)| score > *prev_score);
+                .is_none_or(|&(best, chunk)| score > best || (score == best && cid < chunk));
             if replace {
                 by_session.insert(sid.clone(), (score, cid));
             }
         }
-        let mut ordered: Vec<(String, f64, i64)> = by_session
-            .into_iter()
-            .map(|(sid, (sc, cid))| (sid, sc, cid))
-            .collect();
-        ordered.sort_by(|a, b| b.1.total_cmp(&a.1));
-        ordered.truncate(limit);
-        if ordered.is_empty() {
+        if by_session.is_empty() {
             return Ok(Vec::new());
         }
 
-        let sids: Vec<String> = ordered.iter().map(|(sid, _, _)| sid.clone()).collect();
-        let cids: Vec<i64> = ordered.iter().map(|(_, _, cid)| *cid).collect();
-        let sessions = self.load_sessions(&sids, scope.only_hidden)?;
+        let max_score = by_session.values().map(|hit| hit.0).fold(1e-9, f64::max);
+        let sids = self.match_page(&by_session, sort, limit)?;
+        let cids: Vec<_> = sids.iter().map(|sid| by_session[sid].1).collect();
+        let row_ids: Vec<_> = cids.iter().filter_map(|cid| meta[cid].fts_rowid).collect();
+        let snippets = self.keyword_snippets(&lexical, &row_ids)?;
+        let mut sessions = self.load_sessions(&sids, scope.only_hidden)?;
         let chunks = self.load_chunks(&cids)?;
 
-        let max_score = ordered[0].1.max(1e-9);
-        let mut results = Vec::with_capacity(ordered.len());
-        for (sid, score, cid) in ordered {
-            let Some(mut s_val) = sessions.get(&sid).cloned() else {
+        let mut results = Vec::with_capacity(sids.len());
+        for sid in sids {
+            let (score, cid) = by_session[&sid];
+            let Some(mut s_val) = sessions.remove(&sid) else {
                 continue;
             };
             let chunk = chunks.get(&cid);
-            let snippet = match meta.get(&cid).and_then(|h| h.snippet.as_deref()) {
+            let snippet = match snippets.get(&cid) {
                 Some(raw) => render_fts_snippet(raw),
                 None => {
                     let content = chunk
@@ -1069,7 +1046,7 @@ impl SearchService {
             }
             results.push(s_val);
         }
-        Ok(sort_results(results, sort))
+        Ok(results)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1087,7 +1064,7 @@ impl SearchService {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        let candidate_limit = limit * 6;
+        let candidate_limit = Some(limit * 6);
         let exact_phrase = has_quoted_phrase(q);
         let lexical = lexical_input(q, mode);
         let kw = if exact_phrase || matches!(mode, "hybrid" | "keyword") {

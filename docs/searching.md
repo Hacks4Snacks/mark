@@ -53,6 +53,10 @@ above.
 Every filter is additive — combine as many as you like. The result count and an
 "active filters" strip update live.
 
+In narrow windows, open **Filters** to see the sidebar controls. Close them
+again to see more results without losing your selections. The search modes
+and sort selector stay visible when filters are collapsed.
+
 - **Source** — VS Code, Copilot CLI, Cline-family agents, Cursor, ChatGPT, and
   your own notes/uploads. See [Sources](sources.md).
 - **Repositories** — Mark keeps qualified names such as `north/core` and
@@ -65,21 +69,33 @@ Every filter is additive — combine as many as you like. The result count and a
   a conversation must contain every selected topic. See
   [Managing your archive](managing-your-archive.md#topics--tags).
 - **Date range** — a from/to window on each session's activity.
-- **Show hidden only** — surface sessions you've hidden so you can review or
-  restore them.
+- **Show hidden only** — review hidden sessions and choose **Unhide** on a
+  result to restore it. Remove the **Hidden only** chip to return to the
+  normal list.
 
-Use **Clear filters** to reset everything in one click.
+Use **Clear filters** to reset all facets, including hidden-only mode, without
+clearing the search text. The first-run and no-match screens offer **Ask**
+only when [Ask is enabled](ask.md).
 
 ## Sorting
 
-The **Sort** dropdown controls ordering:
+The **Sort** dropdown defaults to **Most recent** when browsing and
+**Relevance** for a search. An explicit choice such as **Oldest** carries
+over when you change the query or filters.
 
-| Option          | Behaviour                                                                                                       |
-|-----------------|-----------------------------------------------------------------------------------------------------------------|
-| **Most recent** | Newest first when browsing. For an active query this keeps **relevance order**, so the best matches stay on top |
-| **Oldest**      | Oldest first; undated sessions sort last                                                                        |
-| **Longest**     | By turn count — the meatiest conversations first                                                                |
-| **Title A–Z**   | Alphabetical                                                                                                    |
+| Option | Behaviour |
+| --- | --- |
+| **Relevance** | Strongest matching passages first. Available only with a query. |
+| **Most recent** | Newest activity first, even for a query. |
+| **Oldest** | Earliest activity first. |
+| **Longest** | Most turns first. |
+| **Title A–Z** | Alphabetical by title. |
+
+Activity uses the last update, falling back to creation time. Undated
+sessions sort last in either date order. Mark sorts all matches before
+limiting the page and breaks ties by session ID, so **Load more** preserves
+the order of previous results in an unchanged archive. The rank bar still
+shows relevance when you sort by another field.
 
 ## Reading a result
 

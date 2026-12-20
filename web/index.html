@@ -40,12 +40,12 @@
 
     <div class="searchwrap">
       <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-4.3-4.3M11 19a8 8 0 110-16 8 8 0 010 16z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-      <input id="search" type="search" placeholder="Search your conversations by meaning or keyword" autocomplete="off" spellcheck="false" />
+      <input id="search" type="search" aria-label="Search your conversations by meaning or keyword" placeholder="Search conversations" autocomplete="off" spellcheck="false" />
       <button id="cmdkHint" class="cmdk-hint" type="button" title="Open command palette" aria-label="Open command palette"><kbd>⌘</kbd><kbd>K</kbd></button>
-      <div class="segmented" id="modeToggle" role="tablist">
-        <button data-mode="hybrid" class="active" title="Keyword + semantic">Hybrid</button>
-        <button data-mode="semantic" title="Find by meaning">Semantic</button>
-        <button data-mode="keyword" title="Exact words">Keyword</button>
+      <div class="segmented" id="modeToggle" role="group" aria-label="Search mode">
+        <button data-mode="hybrid" class="active" aria-pressed="true" title="Keyword + semantic">Hybrid</button>
+        <button data-mode="semantic" aria-pressed="false" title="Find by meaning">Semantic</button>
+        <button data-mode="keyword" aria-pressed="false" title="Exact words">Keyword</button>
       </div>
     </div>
 
@@ -64,48 +64,52 @@
   <div id="readProgress" class="read-progress" role="progressbar" aria-label="Reading progress" hidden></div>
 
   <main class="layout">
-    <aside class="sidebar">
-      <div class="stat-cards" id="statCards"></div>
-
-      <div class="filter-group">
-        <h4>Source</h4>
-        <div id="sourceFilters" class="chips"></div>
-      </div>
-
-      <div class="filter-group">
-        <h4>Sort</h4>
-        <select id="sortSelect">
-          <option value="recent">Most recent</option>
+    <aside class="sidebar" aria-label="Search filters">
+      <button id="filterToggle" class="btn" type="button" aria-controls="filterPanel" aria-expanded="false">Filters <span class="bi" data-icon="chevron-down"></span></button>
+      <div class="filter-group sort-group">
+        <h4><label for="sortSelect">Sort</label></h4>
+        <select id="sortSelect" aria-label="Sort sessions">
+          <option value="relevance" hidden disabled>Relevance</option>
+          <option value="recent" selected>Most recent</option>
           <option value="oldest">Oldest</option>
           <option value="turns">Longest</option>
           <option value="title">Title A–Z</option>
         </select>
       </div>
 
-      <div class="filter-group">
-        <h4>Date range</h4>
-        <div class="date-range">
-          <input type="date" id="dateFrom" aria-label="From date" />
-          <span class="date-sep" aria-hidden="true"><span class="bi" data-icon="arrow-right" data-icon-size="14"></span></span>
-          <input type="date" id="dateTo" aria-label="To date" />
+      <div id="filterPanel">
+        <div class="stat-cards" id="statCards"></div>
+
+        <div class="filter-group">
+          <h4>Source</h4>
+          <div id="sourceFilters" class="chips"></div>
         </div>
-      </div>
 
-      <div class="filter-group">
-        <h4>Repositories</h4>
-        <div id="repoFilters" class="facet-list"></div>
-      </div>
+        <div class="filter-group">
+          <h4>Date range</h4>
+          <div class="date-range">
+            <input type="date" id="dateFrom" aria-label="From date" />
+            <span class="date-sep" aria-hidden="true"><span class="bi" data-icon="arrow-right" data-icon-size="14"></span></span>
+            <input type="date" id="dateTo" aria-label="To date" />
+          </div>
+        </div>
 
-      <div class="filter-group">
-        <h4>Topics <span class="filter-semantics">match all</span></h4>
-        <div id="tagFilters" class="chips tag-cloud"></div>
-      </div>
+        <div class="filter-group">
+          <h4>Repositories</h4>
+          <div id="repoFilters" class="facet-list"></div>
+        </div>
 
-      <div class="filter-group">
-        <label class="toggle hidden-toggle"><input type="checkbox" id="showHidden" /> <span>Show hidden only</span></label>
-      </div>
+        <div class="filter-group">
+          <h4>Topics <span class="filter-semantics">match all</span></h4>
+          <div id="tagFilters" class="chips tag-cloud"></div>
+        </div>
 
-      <button id="clearFilters" class="btn btn-ghost btn-block">Clear filters</button>
+        <div class="filter-group">
+          <label class="toggle hidden-toggle"><input type="checkbox" id="showHidden" /> <span>Show hidden only</span></label>
+        </div>
+
+        <button id="clearFilters" class="btn btn-ghost btn-block">Clear filters</button>
+      </div>
     </aside>
 
     <section class="content">

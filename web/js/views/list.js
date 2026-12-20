@@ -21,16 +21,21 @@ export async function doSearch(reset = true, opts = {}) {
   const request = ++searchRequest;
   if (reset) state.limit = PAGE_SIZE;
   if (!opts.keepView) showList();
+  const relevance = $('#sortSelect option[value="relevance"]');
+  relevance.hidden = !state.q;
+  relevance.disabled = !state.q;
+  const sort = !state.q && state.sort === "relevance" ? "recent" : state.sort;
+  $("#sortSelect").value = sort;
   const params = new URLSearchParams();
   if (state.q) params.set("q", state.q);
   params.set("mode", state.mode);
-  params.set("sort", state.sort);
+  params.set("sort", sort);
   if (state.source) params.set("source", state.source);
   if (state.repo) params.set("repo", state.repo);
   if (state.tags.size) params.set("tags", [...state.tags].join(","));
   if (state.dateFrom) params.set("date_from", state.dateFrom);
   if (state.dateTo) params.set("date_to", state.dateTo);
-  if (state.showHidden) params.set("hidden", "1");
+  if (state.showHidden) params.set("hidden", "true");
   params.set("limit", String(state.limit));
 
   renderActiveFilters();
@@ -67,9 +72,10 @@ function loadMore() {
 function renderResults(data, animate = true) {
   const results = data.results || [];
   const hasMore = results.length >= state.limit;
+  const browseTitle = { oldest: "Oldest sessions", turns: "Longest sessions", title: "Sessions by title" }[state.sort] || "Recent sessions";
   $("#listTitle").textContent = state.showHidden
     ? (state.q ? `Hidden \u00b7 \u201c${state.q}\u201d` : "Hidden sessions")
-    : (state.q ? `Results for \u201c${state.q}\u201d` : "Recent sessions");
+    : (state.q ? `Results for \u201c${state.q}\u201d` : browseTitle);
   $("#listCount").textContent = results.length
     ? `${results.length}${hasMore ? "+" : ""} ${results.length === 1 ? "session" : "sessions"}`
     : "";
@@ -103,7 +109,7 @@ function renderResults(data, animate = true) {
   resultsEl.innerHTML =
     order.map((gid) => cardHTML(resultGroups[gid][0], gid, resultGroups[gid].length)).join("") +
     (hasMore ? `<button class="btn btn-block load-more" id="loadMore">Load ${PAGE_SIZE} more</button>` : "");
-  wireCards();
+  $$("#results .card").forEach(wireCard);
   $("#loadMore")?.addEventListener("click", loadMore);
 }
 
@@ -134,7 +140,7 @@ function renderEmptyState() {
       <p class="em-sub">Try ${state.mode !== "semantic" ? "<b>Semantic</b> mode to search by meaning, or " : ""}different words. Filters can also be narrowing your results.</p>
       <div class="em-actions">
         ${state.mode !== "semantic" ? `<button class="btn btn-primary" data-act="semantic">${icon("sparkles")} Search by meaning</button>` : ""}
-        <button class="btn" data-act="ask">${icon("sparkles")} Ask your history instead</button>
+        <button class="btn" data-act="ask"${state.askEnabled ? "" : " hidden"}>${icon("sparkles")} Ask your history instead</button>
         ${hasFilters() ? `<button class="btn btn-ghost" data-act="clear">Clear filters</button>` : ""}
       </div>
     </div>`;
@@ -160,7 +166,7 @@ function renderEmptyState() {
     <div class="em-actions">
       <button class="btn btn-primary" data-act="scan">${icon("sync")} Scan my history</button>
       <button class="btn" data-act="add">${icon("plus")} Add a note</button>
-      <button class="btn" data-act="ask">${icon("sparkles")} Ask your history</button>
+      <button class="btn" data-act="ask"${state.askEnabled ? "" : " hidden"}>${icon("sparkles")} Ask your history</button>
     </div>
     <div class="em-sources">${srcs.map((s) => `<span class="em-src">${srcMeta(s).icon} ${esc(srcMeta(s).label)}</span>`).join("")}</div>
     <p class="em-hint">Tip: press <kbd>\u2318</kbd><kbd>K</kbd> anytime to search and jump around.</p>
@@ -172,12 +178,7 @@ function wireEmptyActions() {
   $$("#results [data-act]").forEach((b) =>
     b.addEventListener("click", () => {
       switch (b.dataset.act) {
-        case "semantic": {
-          state.mode = "semantic";
-          $$("#modeToggle button").forEach((x) => x.classList.toggle("active", x.dataset.mode === "semantic"));
-          run();
-          break;
-        }
+        case "semantic": $('#modeToggle [data-mode="semantic"]').click(); break;
         case "clear": clearAllFilters(); break;
         case "scan": $("#reindexBtn")?.click(); break;
         case "add": $("#addBtn")?.click(); break;
@@ -228,20 +229,14 @@ function openCard(el) {
   });
 }
 
-function wireCards() {
-  $$("#results .card").forEach((el) =>
-    el.addEventListener("click", (e) => {
-      if (e.target.closest(".dupe-badge")) return;
-      if (e.target.closest(".card-unhide")) return;
-      openCard(el);
-    })
-  );
-  $$("#results .dupe-badge").forEach((b) =>
-    b.addEventListener("click", (e) => { e.stopPropagation(); toggleGroup(b); })
-  );
-  $$("#results .card-unhide").forEach((b) =>
-    b.addEventListener("click", (e) => { e.stopPropagation(); unhideFromList(b.dataset.unhide); })
-  );
+function wireCard(card) {
+  card.addEventListener("click", (event) => {
+    const unhide = event.target.closest(".card-unhide");
+    const badge = event.target.closest(".dupe-badge");
+    if (unhide) unhideFromList(unhide.dataset.unhide);
+    else if (badge) toggleGroup(badge);
+    else openCard(card);
+  });
 }
 
 // Unhide straight from the hidden-sessions list, then refresh counts + list.
@@ -272,8 +267,7 @@ function toggleGroup(badge) {
     let n = rep.nextElementSibling;
     for (let i = 0; i < extras.length && n; i++) {
       n.classList.add("group-extra");
-      const card = n;
-      n.addEventListener("click", () => openCard(card));
+      wireCard(n);
       n = n.nextElementSibling;
     }
     rep.dataset.expanded = "1";
@@ -287,6 +281,7 @@ export function renderActiveFilters() {
   const el = $("#activeFilters");
   if (!el) return;
   const chips = [];
+  if (state.showHidden) chips.push({ type: "hidden", val: "", label: "Hidden only" });
   if (state.source) chips.push({ type: "source", val: state.source, label: `${srcMeta(state.source).icon} ${esc(srcMeta(state.source).label)}`, raw: true });
   if (state.repo) chips.push({ type: "repo", val: state.repo, label: `${icon("folder")} ${esc(state.repo)}`, raw: true });
   [...state.tags].forEach((t) => chips.push({ type: "tag", val: t, label: `# ${t}` }));
@@ -305,6 +300,7 @@ export function renderActiveFilters() {
 
 export function clearAllFilters() {
   state.source = null; state.repo = null; state.tags.clear();
+  state.showHidden = false;
   state.dateFrom = ""; state.dateTo = "";
   $("#dateFrom").value = ""; $("#dateTo").value = "";
   syncFilterUI(); run();

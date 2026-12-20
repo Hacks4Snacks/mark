@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::api::{ApiResult, AppState};
 use crate::background::AdmissionResult;
-use crate::config::SourceConfig;
+use crate::config::{Config, SourceConfig};
 use crate::persist;
 use crate::repositories::stats as stats_repo;
 use crate::sources;
@@ -115,6 +115,49 @@ fn root_status(path: &Path) -> Value {
     }
 }
 
+fn input_status(cfg: &Config, scfg: &SourceConfig) -> Vec<Value> {
+    if scfg.key != "copilot_cli" {
+        return scfg.roots.iter().map(|path| root_status(path)).collect();
+    }
+
+    let mut inputs = Vec::new();
+    if let Some(store) = scfg.roots.first() {
+        let mut database = root_status(store);
+        database["kind"] = json!("database");
+        if database["state"] == "present" && !store.is_file() {
+            database["state"] = json!("error");
+            database["error"] = json!("Expected a session database file");
+        }
+        inputs.push(database);
+    }
+
+    let directory = sources::copilot_cli::event_directory(cfg, scfg);
+    let mut events = root_status(&directory);
+    events["kind"] = json!("events");
+    if events["state"] == "present" && !directory.is_dir() {
+        events["state"] = json!("error");
+        events["error"] = json!("Expected a session event directory");
+    } else if events["state"] == "present" && scfg.enabled {
+        events["state"] = json!("empty");
+        for (_, path) in sources::copilot_cli::event_files(&directory) {
+            match fs::File::open(path).and_then(|file| file.metadata()) {
+                Ok(meta) if meta.len() > 0 => {
+                    events["state"] = json!("present");
+                    events["error"] = Value::Null;
+                    break;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    events["state"] = json!("unreadable");
+                    events["error"] = json!(error.to_string());
+                }
+            }
+        }
+    }
+    inputs.push(events);
+    inputs
+}
+
 fn source_health(
     scfg: &SourceConfig,
     roots: &[Value],
@@ -172,7 +215,7 @@ fn source_health(
             "The last adapter attempt failed. Check the error, source files and permissions, then retry.",
         );
     }
-    if present < roots.len() {
+    if present < roots.len() && scfg.key != "copilot_cli" {
         return (
             "degraded",
             changed,
@@ -230,7 +273,7 @@ fn build_sources_list(state: &AppState) -> ApiResult<Vec<Value>> {
         let scfg = state
             .cfg
             .resolve_source_config(s.default_config(&state.cfg));
-        let roots: Vec<Value> = scfg.roots.iter().map(|r| root_status(r)).collect();
+        let roots = input_status(&state.cfg, &scfg);
         let (health, changed, error, action) = source_health(&scfg, &roots, history);
         let exists = roots
             .iter()
@@ -240,7 +283,7 @@ fn build_sources_list(state: &AppState) -> ApiResult<Vec<Value>> {
             "label": scfg.label.as_deref().unwrap_or(key),
             "kind": "watched",
             "enabled": scfg.enabled,
-            "roots": scfg.roots.iter().map(|r| r.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+            "roots": roots.iter().map(|root| &root["path"]).collect::<Vec<_>>(),
             "exists": exists,
             "indexed": indexed,
             "root_status": roots,
