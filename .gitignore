@@ -11,6 +11,7 @@ dist/
 .pytest_cache/
 .ruff_cache/
 .coverage
+rust/target/
 
 # kbank data (local knowledge base — never commit your conversations)
 data/

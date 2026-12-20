@@ -81,6 +81,45 @@ mcp-smoke: $(STAMP) ## MCP stdio smoke test (needs the mcp extra + indexed data)
 	$(PY) scripts/mcp_smoke.py
 
 
+# ---------------------------------------------------------------------------
+# Rust rewrite targets (coexists with Python under rust/)
+# ---------------------------------------------------------------------------
+CARGO_MANIFEST := rust/Cargo.toml
+RUST_FEATURES  ?=
+
+.PHONY: rust-build
+rust-build: ## Build the Rust rewrite binaries (debug; pass RUST_FEATURES=semantic for ONNX)
+	cargo build --manifest-path $(CARGO_MANIFEST) $(if $(RUST_FEATURES),--features $(RUST_FEATURES),)
+
+.PHONY: rust-release
+rust-release: ## Build optimized Rust binaries (rust/target/release/mark & mark-mcp)
+	cargo build --manifest-path $(CARGO_MANIFEST) --release $(if $(RUST_FEATURES),--features $(RUST_FEATURES),)
+
+.PHONY: rust-test
+rust-test: ## Run all Rust unit & integration tests
+	cargo test --manifest-path $(CARGO_MANIFEST) $(if $(RUST_FEATURES),--features $(RUST_FEATURES),)
+
+.PHONY: rust-clippy
+rust-clippy: ## Lint Rust code with Clippy (-D warnings)
+	cargo clippy --manifest-path $(CARGO_MANIFEST) --all-targets $(if $(RUST_FEATURES),--features $(RUST_FEATURES),) -- -D warnings
+
+.PHONY: rust-fmt
+rust-fmt: ## Format Rust code with rustfmt
+	cargo fmt --manifest-path $(CARGO_MANIFEST)
+
+.PHONY: rust-qa
+rust-qa: rust-clippy rust-test ## Full Rust QA gate: clippy + test
+	cargo fmt --manifest-path $(CARGO_MANIFEST) --check
+
+.PHONY: rust-run
+rust-run: rust-release ## Run the Rust server locally (default port 8765)
+	MARK_PORT=$(PORT) rust/target/release/mark
+
+.PHONY: rust-mcp
+rust-mcp: rust-release ## Run the Rust MCP stdio server
+	rust/target/release/mark-mcp
+
+
 .PHONY: docker-build
 docker-build: ## Build the container image (default tag mark:dev)
 	docker build -t $(IMAGE) .
