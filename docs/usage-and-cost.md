@@ -39,13 +39,13 @@ per token) and duration from the first/last turn timestamps. These sessions are
 
 Mark prices token counts against a built-in **public list-price table** (USD per
 1M tokens), matched by the most specific model-name substring. The table was
-last verified on **October 23, 2026** against the official
+last verified on **December 20, 2026** against the official
 [OpenAI](https://developers.openai.com/api/docs/pricing),
 [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing),
-[Google](https://ai.google.dev/gemini-api/docs/pricing), and
-[xAI](https://docs.x.ai/developers/models) pricing pages, plus
-[Cursor](https://cursor.com/docs/models-and-pricing) for explicit Composer 2.5 variants.
-The registry has **110 canonical entries**, including historical models and
+[Google](https://aistudio.google.com/docs/pricing), and
+[xAI](https://docs.grok.com/developers/models) pricing pages, plus
+[Cursor / Grok Build](https://docs.grok.com/build/agents-window/models-and-pricing) for explicit Composer 2.5 variants.
+The registry has **134 canonical entries**, including historical models and
 fallbacks; it is not a claim that every model is available to your account.
 The calculation is careful
 not to over-count long agent sessions:
@@ -74,7 +74,7 @@ subscription usage pools are not modeled; third-party names use direct-provider
 standard estimates. Copilot premium requests and AIU remain source-reported
 counters, not conversions from this price table.
 
-### October 2026 pricing highlights
+### December 2026 pricing highlights
 
 All figures are **USD per million tokens** at the standard, shortest-context
 text rate. For the full catalog and historical variants, see
@@ -82,20 +82,25 @@ text rate. For the full catalog and historical variants, see
 
 | Model | Input | Output | Cached input |
 | --- | ---: | ---: | ---: |
+| GPT-6.3 Astra / GPT-6.2 Astra | $8.00 | $40.00 | $0.40 |
+| GPT-6.2 Sol / GPT-6.1 Sol | $2.00 | $10.00 | $0.10 |
+| GPT-6.1 Terra | $1.00 | $5.00 | $0.05 |
 | GPT-6 Astra | $10.00 | $50.00 | $1.00 |
-| GPT-6.1 Sol | $2.00 | $10.00 | $0.10 |
 | GPT-6 Sol | $2.00 | $10.00 | $0.20 |
 | GPT-6 Luna | $0.10 | $0.50 | $0.01 |
-| GPT-5.6 Sol | $4.00 | $20.00 | $0.40 |
+| GPT-5.6 Sol | $5.00 | $30.00 | $0.50 |
 | GPT-5.6 Terra | $2.00 | $12.00 | $0.20 |
 | GPT-5.6 Luna | $0.20 | $1.20 | $0.02 |
+| Claude Fable 5.2 / Mythos 5.2 | $8.00 | $40.00 | $0.20 |
 | Claude Fable 5.1 / Mythos 5.1 | $10.00 | $50.00 | $0.25 |
 | Claude Opus 5.5 | $4.00 | $20.00 | $0.20 |
 | Claude Opus 5 | $5.00 | $25.00 | $0.50 |
 | Claude Sonnet 5.5 | $2.00 | $10.00 | $0.10 |
 | Claude Sonnet 5 | $2.00 | $10.00 | $0.20 |
 | Claude Haiku 5.5 (up to 100k prompt tokens) | $0.10 | $0.50 | $0.01 |
-| Gemini 4 Argon | $2.00 | $10.00 | $0.10 |
+| Gemini Carbon / Gemini 4 Argon | $4.00 | $20.00 | $0.20 |
+| Gemini Neon | $3.00 | $15.00 | $0.15 |
+| Gemini Hydrogen / Gemini Helium | $1.50 | $7.50 | $0.075 |
 | Gemini 3.6 / 3.7 / 3.8 Flash | $0.75 | $3.75 | $0.075 |
 | Gemini 3.5 Flash-Lite | $0.30 | $2.50 | $0.03 |
 | Grok 4.6 / 4.7 | $2.00 | $6.00 | $0.50 |
@@ -109,19 +114,24 @@ text rate. For the full catalog and historical variants, see
 - **Haiku 5.5:** the table's rates apply to prompts up to 100,000 tokens.
   Larger prompts cost $0.50 input, $2.50 output, and $0.05 cached input.
   Mark cannot choose that tier from aggregated session token counts.
-- **Gemini 4 Argon:** promotional rates last through **November 30, 2026**;
-  announced December 1 rates are $4 input, $20 output, and $0.20 cached input.
-  A November 30 review gate records the required update. Caching is implicit only.
-- **Sonnet 5:** its $2/$10 launch price is now permanent. Anthropic canceled the
-  previously scheduled September 1 increase; the old August 31 review gate is removed.
-- **GPT-5.6 Sol:** promotional prices are available **at least through November
-  21, 2026**. The registry requires another review on that date rather than
-  inventing a fixed expiration or future rate.
+- **Gemini 4:** Carbon and Argon introductory prices ended November 30. Since
+  December 15, existing projects using Argon route to Carbon at Carbon rates.
+  Google announced a [cache-write change](https://aistudio.google.com/docs/caching#gemini-4-caching-pricing-changes)
+  for **January 12, 2027**: writes will cost 1.25 times the input rate instead
+  of the ordinary input rate. This applies to Helium as well.
+- **GPT-5.6 Sol:** the Standard rates above replace the earlier promotion.
+  A 30-minute cache write costs $6.25 per million tokens.
+- **OpenAI variants:** Law, Healthcare and GPT-6 Rosalind promotional prices
+  are available at least through **December 31, 2026**. Some variants have
+  different cache-write prices from the corresponding base model.
 - **Gemini 3.6–3.8 Flash:** current prices run through **December 31, 2026**.
   Announced January 1, 2027 rates are $1.50 input, $7.50 output, and $0.15 cached
   input. A December 31 review gate records the required update.
-- **Mythos** and **Daybreak** entries can require approval. Catalog entries and
-  aliases enable cost matching, not model provisioning or account access.
+- **Redirects:** Mark keeps historical rates for older IDs such as Gemini 2.5
+  Pro and Gemini 3.5 Flash. If a source logs the requested ID rather than the
+  replacement model, the estimate can differ from the provider's bill.
+- **Mythos**, **Daybreak**, and **Rosalind** entries can require approval.
+  Catalog inclusion does not grant model access.
 
 Review dates are maintenance/CI gates, not automatic runtime tariff changes.
 
@@ -151,8 +161,8 @@ against the model name, with the longest match winning, so `gpt-5.5` takes
 precedence over `gpt-5`. `_default` is the fallback for anything unmatched.
 
 The fourth value is the generic cache-creation rate under a historical
-`cache_write_5m` field name. For GPT-5.6 and GPT-6 it stores the published
-**30-minute** cache-write tariff; it does not imply five-minute retention.
+`cache_write_5m` field name. For GPT-5.6 and GPT-6 it stores the **30-minute**
+cache-write tariff where published, not the optional 12-hour price.
 Anthropic retains distinct five-minute and one-hour write rates. When a provider
 publishes no separate cache-write tariff, built-in entries use ordinary input
 pricing for reported creation tokens, not an extra surcharge. A missing cache

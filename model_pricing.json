@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "revision": "2026-10-23.1",
-  "verified_at": "2026-10-23",
+  "revision": "2026-12-20.1",
+  "verified_at": "2026-12-20",
   "warn_after_days": 30,
   "fail_after_days": 60,
   "providers": {
@@ -15,6 +15,9 @@
       "audit_start": "## Model pricing",
       "audit_end": "## Cloud platform pricing",
       "required_markers": [
+        "Claude Fable 5.2",
+        "Claude Mythos 5.2",
+        "$40 / MTok",
         "Claude Fable 5.1",
         "$0.25 / MTok",
         "Claude Opus 5.5",
@@ -26,26 +29,32 @@
         "$0.10 / MTok"
       ],
       "litellm_provider": "anthropic",
-      "pricing_page_sha256": "13ecaf1bd25ac673f16625afea7b44a342c21f645f4424625d248744090fea7e"
+      "pricing_page_sha256": "a439859beb106fce88408c6a85e680024227bdd4fa05ae82f510d337aee341f7"
     },
     "google": {
       "discovery_prefixes": [
         "gemini-"
       ],
-      "official_pricing_url": "https://ai.google.dev/gemini-api/docs/pricing",
-      "audit_url": "https://ai.google.dev/gemini-api/docs/pricing",
-      "audit_format": "visible",
-      "audit_start": "Gemini Developer API pricing",
-      "audit_end": "Notes",
+      "official_pricing_url": "https://aistudio.google.com/docs/pricing",
+      "audit_url": "https://aistudio.google.com/docs/pricing.md",
+      "audit_format": "text",
+      "audit_start": "# Gemini Developer API pricing",
+      "audit_end": "## Notes",
       "required_markers": [
-        "gemini-4-argon",
-        "gemini-3.8-flash",
-        "$0.75",
-        "gemini-3.5-flash-lite",
-        "gemini-2.5-pro"
+        "{#gemini-4-carbon}",
+        "{#gemini-4-neon}",
+        "{#gemini-helium}",
+        "{#gemini-4-hydrogen}",
+        "$4.00",
+        "$0.075",
+        "{#gemini-3.8-flash}",
+        "{#gemini-3.6-flash}",
+        "$0.75 through December 31, 2026",
+        "{#gemini-3.5-flash-lite}",
+        "{#gemini-2.5-flash-lite}"
       ],
       "litellm_provider": "gemini",
-      "pricing_page_sha256": "39267d9ba4ad0f4ce34ceee6a047ff0bea78083aa8831009a57eee8b8e82b621"
+      "pricing_page_sha256": "b96f8bc0e7d09c2f3ed3479f81af24ee7d8fde94e2bfbc723bc9bbcfb7e2452e"
     },
     "local": {
       "official_pricing_url": null,
@@ -53,14 +62,24 @@
     },
     "cursor": {
       "discovery_prefixes": ["composer-"],
-      "official_pricing_url": "https://cursor.com/docs/models-and-pricing",
-      "audit_url": "https://cursor.com/docs/models-and-pricing",
-      "audit_format": "visible",
-      "audit_start": "The pool covers",
-      "audit_end": "Third-party models",
-      "required_markers": ["Grok 4.7", "Composer 2.5", "Cache Read", "$ 0.5", "$ 2.5"],
+      "official_pricing_url": "https://docs.grok.com/build/agents-window/models-and-pricing",
+      "audit_url": "https://docs.grok.com/build/agents-window/models-and-pricing.md",
+      "audit_format": "text",
+      "audit_start": "### Included models",
+      "audit_end": "## Third-party models",
+      "required_markers": [
+        "Grok 4.7",
+        "Composer 2.5",
+        "input $0.5/M",
+        "cache read $0.2/M",
+        "output $2.5/M",
+        "Composer 2.5 (Fast)",
+        "input $3/M",
+        "cache read $0.5/M",
+        "output $15/M"
+      ],
       "litellm_provider": "cursor",
-      "pricing_page_sha256": "518a7df522b9a5dc3304347295299479a02af1b0e709174d64df8ec2c8695b77"
+      "pricing_page_sha256": "b92496a0f7ae7d132fa989b727ddb349317d24a33342ab89fc4937b8fa21f3b6"
     },
     "openai": {
       "discovery_prefixes": [
@@ -69,6 +88,7 @@
         "gpt-4.1",
         "chat-latest",
         "gpt-daybreak-",
+        "gpt-rosalind-",
         "o1",
         "o3",
         "o4",
@@ -79,6 +99,15 @@
       "audit_format": "text",
       "audit_start": "Flagship models",
       "required_markers": [
+        "Short context 30m write",
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6-cyber",
+        "gpt-6-rosalind",
+        "gpt-6.2-astra-law",
+        "gpt-6.3-astra-healthcare",
         "gpt-6-astra",
         "gpt-6.1-sol",
         "gpt-6-sol",
@@ -88,14 +117,14 @@
         "gpt-5.4-mini"
       ],
       "litellm_provider": "openai",
-      "pricing_page_sha256": "89bf57a7777b683e94ee7fe10a229f2a7da3e830bdde4e337550d54627128bfb"
+      "pricing_page_sha256": "0b61f5182e2b879d7748744b299cf161bb4b7116337c58edd9b1d122008475be"
     },
     "xai": {
       "discovery_prefixes": [
         "grok-"
       ],
-      "official_pricing_url": "https://docs.x.ai/developers/models",
-      "audit_url": "https://docs.x.ai/developers/models",
+      "official_pricing_url": "https://docs.grok.com/developers/models",
+      "audit_url": "https://docs.grok.com/developers/models",
       "audit_format": "embedded",
       "audit_start": "globalThis.__XAI_PUBLIC_MODELS__=",
       "audit_end": "</script>",
@@ -108,10 +137,35 @@
         "completionTextTokenPrice"
       ],
       "litellm_provider": "xai",
-      "pricing_page_sha256": "d666f9487a05cb4368cd27018b59d272d984969e3c83df260de12d44198d8218"
+      "pricing_page_sha256": "27fb374f2867170c6634d1c62fd28ca2bb88a8fde39a99639be6a89995fddbb8"
     }
   },
   "models": {
+    "claude-fable-5-2": {
+      "provider": "anthropic",
+      "status": "active",
+      "effective_from": "2026-11-09",
+      "pricing": {
+        "input": 8.0,
+        "output": 40.0,
+        "cached_input": 0.2,
+        "cache_write_5m": 10.0,
+        "cache_write_1h": 16.0
+      }
+    },
+    "claude-mythos-5-2": {
+      "provider": "anthropic",
+      "status": "active",
+      "effective_from": "2026-11-09",
+      "notes": "Limited to organizations verified by Anthropic.",
+      "pricing": {
+        "input": 8.0,
+        "output": 40.0,
+        "cached_input": 0.2,
+        "cache_write_5m": 10.0,
+        "cache_write_1h": 16.0
+      }
+    },
     "claude-fable-5-1": {
       "provider": "anthropic",
       "status": "active",
@@ -128,7 +182,7 @@
       "provider": "anthropic",
       "status": "active",
       "effective_from": "2026-09-01",
-      "notes": "Invite-only Project Glasswing model; catalog inclusion does not imply account access.",
+      "notes": "Limited to organizations verified by Anthropic.",
       "pricing": {
         "input": 10.0,
         "output": 50.0,
@@ -151,7 +205,7 @@
     "claude-mythos-5": {
       "provider": "anthropic",
       "status": "active",
-      "notes": "Invite-only Project Glasswing model; retains its original cache-read rate.",
+      "notes": "Limited to organizations verified by Anthropic; retains its original cache-read rate.",
       "pricing": {
         "input": 10.0,
         "output": 50.0,
@@ -219,7 +273,9 @@
     },
     "claude-opus-4-5": {
       "provider": "anthropic",
-      "status": "active",
+      "status": "deprecated",
+      "review_after": "2027-01-22",
+      "notes": "Deprecated 2026-11-23; direct Claude API retirement scheduled for 2027-01-22.",
       "pricing": {
         "input": 5.0,
         "output": 25.0,
@@ -294,9 +350,8 @@
     },
     "claude-sonnet-4-5": {
       "provider": "anthropic",
-      "status": "deprecated",
-      "review_after": "2026-11-30",
-      "notes": "Deprecated on the direct Claude API on 2026-09-30; shutdown scheduled for 2026-11-30. Historical rates retained.",
+      "status": "retired",
+      "notes": "Retired on the direct Claude API on 2026-11-30; historical rates retained.",
       "pricing": {
         "input": 3.0,
         "output": 15.0,
@@ -436,6 +491,54 @@
         "cache_write_1h": 2.0
       }
     },
+    "gpt-6-3-astra": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-12-11",
+      "notes": "Standard short-context rates; 30-minute cache writes.",
+      "pricing": {
+        "input": 8.0,
+        "output": 40.0,
+        "cached_input": 0.4,
+        "cache_write_5m": 10.0
+      }
+    },
+    "gpt-6-2-astra": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-11-17",
+      "notes": "Standard short-context rates; 30-minute cache writes.",
+      "pricing": {
+        "input": 8.0,
+        "output": 40.0,
+        "cached_input": 0.4,
+        "cache_write_5m": 10.0
+      }
+    },
+    "gpt-6-2-sol": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-11-17",
+      "notes": "Standard short-context rates; 30-minute cache writes.",
+      "pricing": {
+        "input": 2.0,
+        "output": 10.0,
+        "cached_input": 0.1,
+        "cache_write_5m": 2.5
+      }
+    },
+    "gpt-6-1-terra": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-10-26",
+      "notes": "Standard short-context rates; 30-minute cache writes.",
+      "pricing": {
+        "input": 1.0,
+        "output": 5.0,
+        "cached_input": 0.05,
+        "cache_write_5m": 1.25
+      }
+    },
     "gpt-6-astra": {
       "provider": "openai",
       "status": "active",
@@ -484,21 +587,122 @@
         "cache_write_5m": 0.125
       }
     },
+    "gpt-6-cyber": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-11-05",
+      "notes": "Restricted Daybreak model. Standard short-context rates; 30-minute cache writes.",
+      "pricing": {
+        "input": 20.0,
+        "output": 100.0,
+        "cached_input": 2.0,
+        "cache_write_5m": 25.0
+      }
+    },
+    "gpt-6-rosalind": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-10-30",
+      "review_after": "2026-12-31",
+      "notes": "Restricted access. Promotional Standard rates available at least through 2026-12-31; 30-minute cache writes.",
+      "pricing": {"input": 10.0, "output": 50.0, "cached_input": 1.0, "cache_write_5m": 12.5}
+    },
+    "gpt-rosalind-research": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-10-05",
+      "notes": "Restricted access; billing began 2026-10-05. No separate cache-write tariff.",
+      "pricing": {"input": 5.0, "output": 25.0, "cached_input": 0.5, "cache_write_5m": 5.0}
+    },
+    "gpt-rosalind-discovery": {
+      "provider": "openai",
+      "status": "active",
+      "notes": "Restricted access; no separate cache-write tariff.",
+      "pricing": {"input": 5.0, "output": 25.0, "cached_input": 0.5, "cache_write_5m": 5.0}
+    },
+    "gpt-6-2-astra-law": {
+      "provider": "openai",
+      "status": "active",
+      "review_after": "2026-12-31",
+      "notes": "Promotional Standard rates available at least through 2026-12-31; 30-minute cache writes.",
+      "pricing": {"input": 8.0, "output": 40.0, "cached_input": 0.4, "cache_write_5m": 10.0}
+    },
+    "gpt-6-astra-law": {
+      "provider": "openai",
+      "status": "active",
+      "review_after": "2026-12-31",
+      "notes": "Promotional Standard rates available at least through 2026-12-31; no separate cache-write tariff.",
+      "pricing": {"input": 10.0, "output": 50.0, "cached_input": 1.0, "cache_write_5m": 10.0}
+    },
+    "gpt-6-3-astra-healthcare": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-12-11",
+      "review_after": "2026-12-31",
+      "notes": "Promotional Standard rates available at least through 2026-12-31; 30-minute cache writes.",
+      "pricing": {"input": 8.0, "output": 40.0, "cached_input": 0.4, "cache_write_5m": 10.0}
+    },
+    "gpt-6-2-astra-healthcare": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-11-24",
+      "review_after": "2026-12-31",
+      "notes": "Promotional Standard rates available at least through 2026-12-31; 30-minute cache writes.",
+      "pricing": {"input": 8.0, "output": 40.0, "cached_input": 0.4, "cache_write_5m": 10.0}
+    },
+    "gpt-6-2-sol-healthcare": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-11-24",
+      "review_after": "2026-12-31",
+      "notes": "Promotional Standard rates available at least through 2026-12-31; 30-minute cache writes.",
+      "pricing": {"input": 2.0, "output": 10.0, "cached_input": 0.1, "cache_write_5m": 2.5}
+    },
+    "gpt-6-astra-healthcare": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-11-24",
+      "review_after": "2026-12-31",
+      "notes": "Promotional Standard rates available at least through 2026-12-31; no separate cache-write tariff.",
+      "pricing": {"input": 10.0, "output": 50.0, "cached_input": 1.0, "cache_write_5m": 10.0}
+    },
+    "gpt-6-1-sol-healthcare": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-11-24",
+      "review_after": "2026-12-31",
+      "notes": "Promotional Standard rates available at least through 2026-12-31; no separate cache-write tariff.",
+      "pricing": {"input": 2.0, "output": 10.0, "cached_input": 0.1, "cache_write_5m": 2.0}
+    },
+    "gpt-6-1-terra-healthcare": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-12-11",
+      "review_after": "2026-12-31",
+      "notes": "Promotional Standard rates available at least through 2026-12-31; 30-minute cache writes.",
+      "pricing": {"input": 1.0, "output": 5.0, "cached_input": 0.05, "cache_write_5m": 1.25}
+    },
+    "gpt-6-luna-healthcare": {
+      "provider": "openai",
+      "status": "active",
+      "effective_from": "2026-12-11",
+      "review_after": "2026-12-31",
+      "notes": "Promotional Standard rates available at least through 2026-12-31; 30-minute cache writes.",
+      "pricing": {"input": 0.1, "output": 0.5, "cached_input": 0.01, "cache_write_5m": 0.125}
+    },
     "gpt-5-6-sol": {
       "provider": "openai",
       "status": "active",
-      "effective_from": "2026-08-21",
-      "review_after": "2026-11-21",
-      "notes": "Promotional pricing is available at least through 2026-11-21; no fixed expiration or successor price announced. Cache-write TTL is 30 minutes.",
+      "notes": "Standard short-context rates replace the promotional 4.00 input and 20.00 output USD/MTok; 30-minute cache writes. The Daybreak Blue alias is deprecated.",
       "aliases": [
         "gpt-5-6",
         "gpt-daybreak-blue-latest"
       ],
       "pricing": {
-        "input": 4.0,
-        "output": 20.0,
-        "cached_input": 0.4,
-        "cache_write_5m": 5.0
+        "input": 5.0,
+        "output": 30.0,
+        "cached_input": 0.5,
+        "cache_write_5m": 6.25
       }
     },
     "gpt-5-6-terra": {
@@ -527,7 +731,7 @@
       "provider": "openai",
       "status": "active",
       "aliases": ["gpt-daybreak-red-latest"],
-      "notes": "Daybreak access requires approval; not a general account-availability claim. Cache-write TTL is 30 minutes.",
+      "notes": "Restricted Daybreak model; 30-minute cache writes. The deprecated Daybreak Red alias still points here, not to GPT-6 Cyber.",
       "pricing": {
         "input": 12.5,
         "output": 75.0,
@@ -537,8 +741,10 @@
     },
     "gpt-5-5-cyber": {
       "provider": "openai",
-      "status": "active",
-      "notes": "Daybreak restricted-access model; no extra cache-write tariff published.",
+      "status": "deprecated",
+      "aliases": ["gpt-5.5-cyber-preview"],
+      "review_after": "2027-02-01",
+      "notes": "Restricted Daybreak preview deprecated 2026-11-05; direct API shutdown scheduled for 2027-02-01. No separate cache-write tariff.",
       "pricing": {
         "input": 12.5,
         "output": 75.0,
@@ -549,7 +755,7 @@
     "chat-latest": {
       "provider": "openai",
       "status": "active",
-      "notes": "ChatGPT Instant snapshot; not an alias for GPT-5.6 Sol or GPT-6 Astra.",
+      "notes": "Rolling ChatGPT snapshot with its own tariff; no separate cache-write price.",
       "pricing": {
         "input": 5.0,
         "output": 30.0,
@@ -560,10 +766,7 @@
     "gpt-5-5-pro": {
       "provider": "openai",
       "status": "active",
-      "litellm_ignore_fields": [
-        "cached_input",
-        "cache_write_5m"
-      ],
+      "notes": "No cache discount or separate write tariff published; use the input rate for reported cache tokens.",
       "pricing": {
         "input": 30.0,
         "output": 180.0,
@@ -584,10 +787,7 @@
     "gpt-5-4-pro": {
       "provider": "openai",
       "status": "active",
-      "litellm_ignore_fields": [
-        "cached_input",
-        "cache_write_5m"
-      ],
+      "notes": "No cache discount or separate write tariff published; use the input rate for reported cache tokens.",
       "pricing": {
         "input": 30.0,
         "output": 180.0,
@@ -702,9 +902,16 @@
         "cache_write_5m": 1.25
       }
     },
+    "gpt-5-search-api": {
+      "provider": "openai",
+      "status": "active",
+      "notes": "Text tokens only; excludes search tool charges.",
+      "pricing": {"input": 1.25, "output": 10.0, "cached_input": 0.125, "cache_write_5m": 1.25}
+    },
     "gpt-5-pro": {
       "provider": "openai",
-      "status": "deprecated",
+      "status": "retired",
+      "notes": "Direct API shutdown on 2026-12-11; historical rates retained.",
       "pricing": {
         "input": 15.0,
         "output": 120.0,
@@ -714,7 +921,8 @@
     },
     "gpt-5-mini": {
       "provider": "openai",
-      "status": "deprecated",
+      "status": "retired",
+      "notes": "Direct API shutdown on 2026-12-11; historical rates retained.",
       "pricing": {
         "input": 0.25,
         "output": 2.0,
@@ -724,7 +932,8 @@
     },
     "gpt-5-nano": {
       "provider": "openai",
-      "status": "deprecated",
+      "status": "retired",
+      "notes": "Direct API shutdown on 2026-12-11; historical rates retained.",
       "pricing": {
         "input": 0.05,
         "output": 0.4,
@@ -734,9 +943,8 @@
     },
     "gpt-5": {
       "provider": "openai",
-      "status": "deprecated",
-      "review_after": "2026-12-11",
-      "notes": "Default GPT-5, mini, nano, pro and o3 snapshots are scheduled for direct API shutdown on 2026-12-11.",
+      "status": "retired",
+      "notes": "Direct API shutdown on 2026-12-11; historical rates retained.",
       "pricing": {
         "input": 1.25,
         "output": 10.0,
@@ -874,8 +1082,8 @@
     },
     "o3-pro": {
       "provider": "openai",
-      "status": "deprecated",
-      "notes": "Direct API shutdown scheduled for 2026-12-11. No cache discount published.",
+      "status": "retired",
+      "notes": "Direct API shutdown on 2026-12-11. No cache discount published.",
       "pricing": {"input": 20.0, "output": 80.0, "cached_input": 20.0, "cache_write_5m": 20.0}
     },
     "o1-pro": {
@@ -897,7 +1105,8 @@
     },
     "o3": {
       "provider": "openai",
-      "status": "deprecated",
+      "status": "retired",
+      "notes": "Direct API shutdown on 2026-12-11; historical rates retained.",
       "pricing": {
         "input": 2.0,
         "output": 8.0,
@@ -926,18 +1135,69 @@
         "cache_write_5m": 15.0
       }
     },
-    "gemini-4-argon": {
+    "gemini-4-carbon": {
       "provider": "google",
       "status": "active",
-      "effective_from": "2026-10-13",
-      "effective_until": "2026-11-30",
-      "review_after": "2026-11-30",
-      "notes": "Promotional standard text rates through 2026-11-30; announced 2026-12-01 rates: input 4.00, output 20.00, cached input 0.20 USD/MTok. Implicit caching only; no separate cache-write tariff. No automatic date-based switching.",
+      "effective_from": "2026-12-01",
+      "review_after": "2027-01-12",
+      "notes": "Released 2026-11-10; introductory rates ended 2026-11-30. Implicit cache writes rise to 5.00 USD/MTok on 2027-01-12.",
       "pricing": {
-        "input": 2.0,
-        "output": 10.0,
-        "cached_input": 0.1,
-        "cache_write_5m": 2.0
+        "input": 4.0,
+        "output": 20.0,
+        "cached_input": 0.2,
+        "cache_write_5m": 4.0
+      }
+    },
+    "gemini-4-neon": {
+      "provider": "google",
+      "status": "active",
+      "effective_from": "2026-11-18",
+      "review_after": "2027-01-12",
+      "notes": "Implicit cache writes rise to 3.75 USD/MTok on 2027-01-12.",
+      "pricing": {
+        "input": 3.0,
+        "output": 15.0,
+        "cached_input": 0.15,
+        "cache_write_5m": 3.0
+      }
+    },
+    "gemini-helium": {
+      "provider": "google",
+      "status": "active",
+      "effective_from": "2026-12-18",
+      "review_after": "2027-01-12",
+      "notes": "Gemini 4 family; the API ID omits the version number. Implicit cache writes rise to 1.875 USD/MTok on 2027-01-12.",
+      "pricing": {
+        "input": 1.5,
+        "output": 7.5,
+        "cached_input": 0.075,
+        "cache_write_5m": 1.5
+      }
+    },
+    "gemini-4-hydrogen": {
+      "provider": "google",
+      "status": "active",
+      "effective_from": "2026-11-12",
+      "review_after": "2027-01-12",
+      "notes": "Implicit cache writes rise to 1.875 USD/MTok on 2027-01-12.",
+      "pricing": {
+        "input": 1.5,
+        "output": 7.5,
+        "cached_input": 0.075,
+        "cache_write_5m": 1.5
+      }
+    },
+    "gemini-4-argon": {
+      "provider": "google",
+      "status": "retired",
+      "effective_from": "2026-12-01",
+      "review_after": "2027-01-12",
+      "notes": "Introductory rates ended 2026-11-30. Original model shut down 2026-12-15; existing projects route to Gemini Carbon at Carbon rates. New projects cannot use this ID. Review with Carbon's cache-write change.",
+      "pricing": {
+        "input": 4.0,
+        "output": 20.0,
+        "cached_input": 0.2,
+        "cache_write_5m": 4.0
       }
     },
     "gemini-3-8-flash": {
@@ -950,10 +1210,10 @@
     },
     "gemini-3-7-flash": {
       "provider": "google",
-      "status": "active",
+      "status": "deprecated",
       "effective_until": "2026-12-31",
       "review_after": "2026-12-31",
-      "notes": "Promotional standard text rates through 2026-12-31; announced 2027-01-01 rates: input 1.50, output 7.50, cached input 0.15 USD/MTok.",
+      "notes": "Routes to Gemini 3.8 Flash since 2026-10-08. Promotional prices through 2026-12-31; announced 2027-01-01 rates: input 1.50, output 7.50, cached input 0.15 USD/MTok.",
       "pricing": {"input": 0.75, "output": 3.75, "cached_input": 0.075, "cache_write_5m": 0.75}
     },
     "gemini-3-6-flash": {
@@ -971,7 +1231,8 @@
     },
     "gemini-3-5-flash": {
       "provider": "google",
-      "status": "active",
+      "status": "deprecated",
+      "notes": "Deprecated 2026-10-08. Historical Gemini 3.5 Flash rates retained; API requests now route to Gemini 3.6 Flash.",
       "pricing": {
         "input": 1.5,
         "output": 9.0,
@@ -996,6 +1257,8 @@
     "gemini-3-1-flash-lite": {
       "provider": "google",
       "status": "active",
+      "review_after": "2027-05-07",
+      "notes": "Google lists 2027-05-07 as the earliest shutdown date and recommends Gemini 3.5 Flash-Lite.",
       "pricing": {
         "input": 0.25,
         "output": 1.5,
@@ -1038,8 +1301,8 @@
     },
     "gemini-2-5-pro": {
       "provider": "google",
-      "status": "active",
-      "notes": "Access is limited to prior users. Google explicitly states this model is not deprecated; no shutdown date is announced.",
+      "status": "retired",
+      "notes": "Original model shut down 2026-12-01; historical rates retained. Redirected requests are billed at Gemini 3.8 Flash rates.",
       "pricing": {
         "input": 1.25,
         "output": 10.0,
@@ -1060,8 +1323,8 @@
     },
     "gemini-2-5-flash": {
       "provider": "google",
-      "status": "active",
-      "notes": "Access is limited to prior users. Google explicitly states this model is not deprecated; no shutdown date is announced.",
+      "status": "retired",
+      "notes": "Original model shut down 2026-12-01; historical rates retained. Redirected requests are billed at Gemini 3.5 Flash-Lite rates.",
       "pricing": {
         "input": 0.3,
         "output": 2.5,
@@ -1132,8 +1395,8 @@
     },
     "grok-build-0-1": {
       "provider": "xai",
-      "status": "active",
-      "notes": "Current destination for Code Fast aliases since the 2026-05-15 retirement; older alias usage may have different historical rates.",
+      "status": "retired",
+      "notes": "Retired 2026-11-19. Historical rates include Code Fast requests redirected here after 2026-05-15; grok-build-latest points to Grok 4.5.",
       "aliases": [
         "grok-code-fast",
         "grok-code-fast-1",
@@ -1149,20 +1412,33 @@
     "grok-4-20": {
       "provider": "xai",
       "status": "active",
-      "litellm_ignore_fields": [
-        "input",
-        "output",
-        "cached_input"
-      ],
       "aliases": [
+        "grok-4.20-0309",
         "grok-4.20-0309-reasoning",
         "grok-4.20-0309-non-reasoning",
         "grok-4.20-reasoning",
         "grok-4.20-non-reasoning",
+        "grok-4.20-reasoning-latest",
+        "grok-4.20-non-reasoning-latest",
+        "grok-4.20-reasoning-gv2",
+        "grok-4.20-non-reasoning-gv2",
+        "grok-4.20-beta",
+        "grok-4.20-beta-0309",
         "grok-4.20-beta-0309-reasoning",
-        "grok-4.20-beta-0309-non-reasoning"
+        "grok-4.20-beta-0309-non-reasoning",
+        "grok-4.20-beta-latest",
+        "grok-4.20-beta-latest-reasoning",
+        "grok-4.20-beta-latest-non-reasoning",
+        "grok-4.20-beta-reasoning",
+        "grok-4.20-beta-non-reasoning",
+        "grok-4.20-experimental-beta-0304",
+        "grok-4.20-experimental-beta-0304-reasoning",
+        "grok-4.20-experimental-beta-0304-non-reasoning",
+        "grok-4.20-experimental-beta-latest",
+        "grok-4.20-experimental-beta-reasoning-latest",
+        "grok-4.20-experimental-beta-non-reasoning-latest"
       ],
-      "notes": "Reasoning/non-reasoning IDs share this tariff. Reviewed LiteLLM legacy aliases can retain older prices; official xAI pricing is authoritative.",
+      "notes": "Reasoning and non-reasoning IDs share the same Standard rates below 200k prompt tokens.",
       "pricing": {
         "input": 1.25,
         "output": 2.5,
@@ -1173,7 +1449,14 @@
     "grok-4-20-multi-agent-0309": {
       "provider": "xai",
       "status": "active",
-      "aliases": ["grok-4.20-multi-agent", "grok-4.20-multi-agent-latest", "grok-4.20-multi-agent-beta-0309", "grok-4.20-multi-agent-beta-latest"],
+      "aliases": [
+        "grok-4.20-multi-agent",
+        "grok-4.20-multi-agent-latest",
+        "grok-4.20-multi-agent-beta-0309",
+        "grok-4.20-multi-agent-beta-latest",
+        "grok-4.20-multi-agent-experimental-beta-0304",
+        "grok-4.20-multi-agent-experimental-beta-latest"
+      ],
       "notes": "Beta; total billed usage includes leader and sub-agent tokens, not a fixed agent-count multiplier.",
       "pricing": {"input": 1.25, "output": 2.5, "cached_input": 0.2, "cache_write_5m": 1.25}
     },
