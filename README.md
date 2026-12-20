@@ -188,11 +188,11 @@ See the [full configuration reference](docs/configuration.md) for every variable
 
 ## Usage, duration & cost
 
-Every Copilot CLI session is enriched from its `events.jsonl` with **real**
-metrics: model, wall-clock duration, input/output/cache token counts, premium
-requests, and AIU. Mark turns those token counts into an **estimated USD cost**
-using a public-price table (editable via `MARK_PRICING_FILE`); cache reads are
-priced separately so long agent sessions aren't over-counted. VS Code sessions
+Mark reads Copilot CLI metrics from `events.jsonl` when available: model,
+wall-clock duration, input/output/cache token counts, premium requests and AIU.
+It estimates USD cost per model, accounting for cache reads and writes, then
+sums the session total. The [price table](docs/usage-and-cost.md) recognizes
+model aliases and can be replaced via `MARK_PRICING_FILE`. VS Code sessions
 (which don't log tokens) fall back to a text-based estimate, flagged as such.
 Each session detail also shows its **session id** and a copyable
 `copilot --resume <id>` command.
@@ -266,11 +266,11 @@ Collections live in the same local SQLite database; nothing leaves your machine.
 
 ## Snippet & command library
 
-The **Library** view pulls every code block and shell command out of your
-history into one browsable list, so you can find *that one command* or reusable
-snippet without remembering which session it lived in. Filter by language or
-free text, or flip on **commands only** to see just the shell commands you've
-run. See [Snippet & command library](docs/library.md).
+The **Library** brings code blocks and recorded shell calls together. Filter
+by language or text, or use **Commands only** to distinguish suggested commands
+from tool calls that succeeded, failed or have an unknown outcome. Open the
+source turn for context. Mark never runs archived commands. See the
+[Snippet & command library](docs/library.md#command-outcomes).
 
 ## Manage your archive
 

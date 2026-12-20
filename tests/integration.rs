@@ -111,6 +111,8 @@ fn seed_vscode_fixture(root: &Path) {
                 "timestamp": 1_760_000_120_000i64,
                 "message": { "text": "Show me a curl command to test it" },
                 "response": [
+                                        { "kind": "toolInvocationSerialized", "toolId": "run_in_terminal", "isComplete": true,
+                                            "toolSpecificData": {"commandLine":{"original":"cargo test --lib no_exit_code"}} },
                     { "value": "Run this command:\n\n```bash\ncurl -sS https://example.com/token\n```" }
                 ]
             }
@@ -179,11 +181,19 @@ fn seed_claude_code_fixture(root: &Path) {
                     "cache_creation_input_tokens": 200
                 },
                 "content": [
-                    { "type": "text", "text": "Add a composite B-tree index on `(tenant_id, created_at)`:\n\n```sql\nCREATE INDEX CONCURRENTLY idx_events_tenant ON events(tenant_id, created_at);\n```" }
+                    { "type": "text", "text": "Add a composite B-tree index on `(tenant_id, created_at)`:\n\n```sql\nCREATE INDEX CONCURRENTLY idx_events_tenant ON events(tenant_id, created_at);\n```" },
+                    { "type": "tool_use", "id":"check", "name":"Bash", "input":{"command":"cargo test --lib index_check"}},
+                    { "type": "tool_use", "id":"missing", "name":"Bash", "input":{"command":"cargo test --lib missing_result"}},
+                    { "type": "tool_use", "id":"ambiguous", "name":"Bash", "input":{"command":"cargo test --lib ambiguous_result"}}
                 ]
             }
         })
         .to_string(),
+        json!({"type":"user", "message":{"role":"user", "content":[
+            {"type":"tool_result", "tool_use_id":"check", "is_error":false},
+            {"type":"tool_result", "tool_use_id":"ambiguous", "is_error":true},
+            {"type":"tool_result", "tool_use_id":"ambiguous", "is_error":false}
+        ]}}).to_string(),
     ]
     .join("\n");
     fs::write(proj.join("cc-sess-1.jsonl"), lines).unwrap();
@@ -241,6 +251,8 @@ fn seed_copilot_cli_fixture(root: &Path) -> (std::path::PathBuf, std::path::Path
         json!({"type": "user.message", "timestamp": "2026-10-12T08:00:05Z", "data": {"content": "Fix Helm chart tpl rendering crash"}}).to_string(),
         json!({"type": "tool.execution_start", "timestamp": "2026-10-12T08:01:00Z", "data": {"toolCallId": "c1", "toolName": "bash", "arguments": {"command": "helm lint ./chart"}}}).to_string(),
         json!({"type": "tool.execution_complete", "timestamp": "2026-10-12T08:01:05Z", "data": {"toolCallId": "c1", "success": false}}).to_string(),
+        json!({"type":"tool.execution_start", "data":{"toolCallId":"c2","toolName":"bash","arguments":{"command":"helm template ./chart"}}}).to_string(),
+        json!({"type":"tool.execution_complete", "data":{"toolCallId":"c2","success":true,"result":{"exitCode":1}}}).to_string(),
         json!({"type": "assistant.message", "timestamp": "2026-10-12T08:15:00Z", "data": {"content": "Fixed missing default in Helm template."}}).to_string(),
         json!({"type": "session.shutdown", "timestamp": "2026-10-12T08:15:00Z", "data": {"currentModel": "claude-sonnet-5", "totalPremiumRequests": 2, "modelMetrics": {"m": {"usage": {"inputTokens": 2000, "outputTokens": 800, "cacheReadTokens": 1000, "cacheWriteTokens": 0}}}}}).to_string(),
     ]
@@ -280,7 +292,9 @@ fn seed_cursor_fixture(root: &Path) -> std::path::PathBuf {
     .unwrap();
     conn.execute(
         "INSERT INTO cursorDiskKV VALUES ('bubbleId:comp-1:b2', ?)",
-        rusqlite::params![json!({"type": 2, "text": "Use `tokio::sync::mpsc::channel` with bounded backpressure.", "tokenCount": {"inputTokens": 600, "outputTokens": 300}}).to_string()],
+        rusqlite::params![json!({"type": 2, "text": "Use `tokio::sync::mpsc::channel` with bounded backpressure.", "tokenCount": {"inputTokens": 600, "outputTokens": 300},
+            "toolFormerData":{"name":"run_terminal_cmd", "rawArgs":{"command":"cargo test --lib queue"}, "result":{"exitCode":0}}
+        }).to_string()],
     )
     .unwrap();
     db_path
@@ -404,6 +418,58 @@ async fn end_to_end_ingest_search_ui_collections_solutions_and_mcp() {
     assert_eq!(code, StatusCode::OK);
     assert!(sres["count"].as_u64().unwrap() >= 1);
     assert_eq!(sres["results"][0]["id"], "vs-sess-1");
+    assert_eq!(sres["results"][0]["score_kind"], "relative_rank");
+    assert!(sres["results"][0]["keyword_bm25"].is_number());
+
+    let (code, semantic) = send_json(
+        &app,
+        "GET",
+        "/api/search?q=OAuth+token+expiry+timeout+in+Rust&mode=semantic",
+        None,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(semantic["results"][0]["id"], "vs-sess-1", "{semantic}");
+    assert!(
+        semantic["results"][0]["semantic_similarity"]
+            .as_f64()
+            .unwrap()
+            > 0.0
+    );
+
+    for mode in ["keyword", "semantic", "hybrid"] {
+        let uri = format!("/api/search?q=zymovoltquadrant&mode={mode}");
+        let (code, hits) = send_json(&app, "GET", &uri, None).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(hits["count"], 0, "unrelated {mode} hits");
+    }
+    let (_, absent) = send_json(
+        &app,
+        "GET",
+        "/api/search?q=how+to+zymovoltquadrant&mode=hybrid",
+        None,
+    )
+    .await;
+    assert_eq!(absent["count"], 0);
+    let (_, literal) = send_json(
+        &app,
+        "GET",
+        "/api/search?q=how+to+zymovoltquadrant&mode=keyword",
+        None,
+    )
+    .await;
+    assert!(literal["count"].as_u64().unwrap() > 0);
+    let (code, answer) = send_json(
+        &app,
+        "POST",
+        "/api/ask",
+        Some(json!({"question": "Find conversations about zymovoltquadrant"})),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+    let events = answer.as_str().unwrap();
+    assert!(events.contains(r#""sources":[]"#), "{events}");
+    assert!(events.contains(r#""citations":[]"#), "{events}");
 
     let (code, kws) = send_json(
         &app,
@@ -524,6 +590,42 @@ async fn end_to_end_ingest_search_ui_collections_solutions_and_mcp() {
     )
     .await;
     assert_eq!(code, StatusCode::OK);
+
+    let (_, commands) = send_json(&app, "GET", "/api/snippets?commands=true", None).await;
+    let proposed = commands["snippets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["content"] == "curl -sS https://example.com/token")
+        .unwrap();
+    assert_eq!(proposed["command_status"], "suggested");
+    assert_eq!(proposed["turn_index"], 1);
+    let executed = commands["snippets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["content"] == "helm lint ./chart")
+        .unwrap();
+    assert_eq!(executed["command_status"], "failed");
+    assert_eq!(executed["session_id"], "cli-sess-1");
+    assert_eq!(executed["turn_index"], 0);
+    for (command, expected, turn) in [
+        ("helm template ./chart", "unknown", 0),
+        ("cargo test --lib index_check", "succeeded", 0),
+        ("cargo test --lib missing_result", "unknown", 0),
+        ("cargo test --lib ambiguous_result", "unknown", 0),
+        ("cargo test --lib queue", "succeeded", 0),
+        ("cargo test --lib no_exit_code", "unknown", 1),
+    ] {
+        let row = commands["snippets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["content"] == command)
+            .unwrap();
+        assert_eq!(row["command_status"], expected);
+        assert_eq!(row["turn_index"], turn);
+    }
 
     // 5. Collections (rule + manual exclude)
     let (code, coll) = send_json(
@@ -672,6 +774,320 @@ async fn end_to_end_ingest_search_ui_collections_solutions_and_mcp() {
 }
 
 #[tokio::test]
+async fn late_cli_events_refresh_usage_and_outcome_without_new_turns() {
+    let tmp = tempdir().unwrap();
+    let mut cfg = Config::for_data_dir(tmp.path().join("archive"));
+    disable_all_sources(&mut cfg);
+    cfg.source_overrides.remove("copilot_cli");
+    let (store, logs) = seed_copilot_cli_fixture(tmp.path());
+    let events = logs.join("cli-sess-1/events.jsonl");
+    cfg.copilot_store_path = store;
+    cfg.session_state_dir = logs;
+    let state = AppState::new(cfg).unwrap();
+    let app = build_router(state.clone());
+    let mut stream = [
+        json!({"type":"user.message", "data":{"content":"Check the clock"}}),
+        json!({"type":"tool.execution_start", "data":{"toolCallId":"call", "toolName":"bash", "arguments":{"command":"cargo test --lib clock"}}}),
+    ].map(|record| record.to_string()).join("\n");
+    fs::write(&events, &stream).unwrap();
+    state.ingest.ingest_all(false, false, None).unwrap();
+    let (_, pending) = send_json(&app, "GET", "/api/snippets?commands=true", None).await;
+    assert_eq!(pending["snippets"][0]["command_status"], "unknown");
+    stream.push('\n');
+    stream.push_str(
+        &json!({"type":"tool.execution_complete", "data":{"toolCallId":"call", "exitCode":0}})
+            .to_string(),
+    );
+    fs::write(&events, &stream).unwrap();
+    let updated = state.ingest.ingest_all(false, false, None).unwrap();
+    assert_eq!(updated["updated"], 1, "{updated}");
+    let (_, complete) = send_json(&app, "GET", "/api/snippets?commands=true", None).await;
+    assert_eq!(complete["snippets"][0]["command_status"], "succeeded");
+    stream.push('\n');
+    stream.push_str(&json!({"type":"session.shutdown", "data":{"currentModel":"gpt-6-luna", "modelMetrics":{
+        "gpt-6-luna":{"usage":{"inputTokens":100000}},"gpt-6.3-astra":{"usage":{"inputTokens":100000}}
+    }}}).to_string());
+    fs::write(&events, &stream).unwrap();
+    let updated = state.ingest.ingest_all(false, false, None).unwrap();
+    assert_eq!(updated["updated"], 1, "{updated}");
+    let (_, usage) = send_json(&app, "GET", "/api/usage", None).await;
+    assert_eq!(usage["totals"]["cost"], 0.81);
+}
+
+#[tokio::test]
+async fn qualified_repos_keep_same_title_sessions_and_costs_separate() {
+    let tmp = tempdir().unwrap();
+    let mut cfg = Config::for_data_dir(tmp.path().join("archive"));
+    disable_all_sources(&mut cfg);
+    let logs = tmp.path().join("session-state");
+    for (id, repo, model) in [
+        ("north", "north/core", "gpt-5.6"),
+        ("south", "south/core", "gpt-6.3-astra"),
+    ] {
+        let folder = logs.join(id);
+        fs::create_dir_all(&folder).unwrap();
+        let records = [
+            json!({"type":"session.start", "data":{"context":{"repository":repo,"cwd":format!("/tmp/{repo}")}}}),
+            json!({"type":"user.message", "data":{"content":"Fix the clock"}}),
+            json!({"type":"assistant.message", "data":{"content":"```bash\ncargo test --lib proposed\n```"}}),
+            json!({"type":"tool.execution_start", "data":{"toolName":"bash","toolCallId":"check","arguments":{"command":"cargo test --lib clock"}}}),
+            json!({"type":"tool.execution_complete", "data":{"toolCallId":"check","success":true}}),
+            json!({"type":"session.shutdown", "data":{"currentModel":model,"modelMetrics":{(model):{"usage":{"inputTokens":100000}}}}}),
+        ];
+        fs::write(
+            folder.join("events.jsonl"),
+            records
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+    }
+    cfg.session_state_dir = logs;
+    cfg.copilot_store_path = tmp.path().join("absent.db");
+    cfg.source_overrides.remove("copilot_cli");
+    let state = AppState::new(cfg).unwrap();
+    let res = state.ingest.ingest_all(false, true, None).unwrap();
+    assert_eq!(res["added"], 2, "{res}");
+    let app = build_router(state.clone());
+    let (_, facets) = send_json(&app, "GET", "/api/facets", None).await;
+    assert_eq!(facets["repositories"].as_array().unwrap().len(), 2);
+    let (_, usage) = send_json(&app, "GET", "/api/usage", None).await;
+    let (_, ambiguous) = send_json(&app, "GET", "/api/search?repo=core", None).await;
+    assert_eq!(ambiguous["count"], 0);
+    for (id, cost) in [("north", 0.50), ("south", 0.80)] {
+        let repo = format!("{id}/core");
+        let (_, found) = send_json(
+            &app,
+            "GET",
+            &format!("/api/search?repo={id}%2Fcore&q=clock"),
+            None,
+        )
+        .await;
+        assert_eq!(found["count"], 1, "{found}");
+        assert_eq!(found["results"][0]["id"], id);
+        let total = usage["by_repo"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["repository"] == repo)
+            .unwrap();
+        assert_eq!(total["cost"], cost);
+        let (_, snippets) = send_json(
+            &app,
+            "GET",
+            &format!("/api/snippets?repo={id}%2Fcore&commands=true"),
+            None,
+        )
+        .await;
+        assert_eq!(snippets["total"], 2);
+        assert!(
+            snippets["snippets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["session_id"] == id && row["turn_index"] == 0)
+        );
+        assert!(
+            snippets["snippets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["command_status"] == "succeeded")
+        );
+        let (_, created) = send_json(
+            &app,
+            "POST",
+            "/api/collections",
+            Some(json!({"name":id, "rule":{"repo":repo}})),
+        )
+        .await;
+        let path = format!("/api/collections/{}", created["id"].as_str().unwrap());
+        let (_, saved) = send_json(&app, "GET", &path, None).await;
+        assert_eq!(saved["count"], 1);
+        assert_eq!(saved["members"][0]["id"], id);
+        assert_eq!(saved["overview"]["totals"]["cost"], cost);
+    }
+    assert_eq!(
+        mark::sources::repo_from_cwd(None, Some("/work/north/core/")).as_deref(),
+        Some("/work/north/core")
+    );
+    assert_eq!(
+        mark::sources::repo_from_cwd(Some("core"), Some("/work/south/core")).as_deref(),
+        Some("/work/south/core")
+    );
+}
+
+#[tokio::test]
+async fn ranked_collection_preview_and_ask_use_visible_overrides() {
+    let tmp = tempdir().unwrap();
+    let mut cfg = Config::for_data_dir(tmp.path());
+    disable_all_sources(&mut cfg);
+    cfg.enable_ask = true;
+    cfg.collection_ranked_limit = 2;
+    let state = AppState::new(cfg).unwrap();
+    let chats: Vec<_> = [
+        "clockskewguard",
+        "postgres",
+        "stylesheet",
+        "helm",
+        "tokio",
+        "releases",
+    ]
+    .into_iter()
+    .map(|topic| {
+        json!({
+            "id": topic, "title": topic, "current_node": "prompt",
+            "mapping": {"prompt": {"message": {"author": {"role":"user"}, "content": topic}}}
+        })
+    })
+    .collect();
+    let data = serde_json::to_vec(&chats).unwrap();
+    let result = state
+        .ingest
+        .import_export("conversations.json", &data, true, None)
+        .unwrap();
+    assert_eq!(result["added"], 6);
+    state.db.conn().unwrap().execute(
+        "UPDATE sessions SET est_cost_usd = CASE id WHEN 'chatgpt-postgres' THEN 1.25 ELSE 2 END",
+        [],
+    ).unwrap();
+    let app = build_router(state.clone());
+    let rule = json!({"q":"clockskewguard", "mode":"hybrid"});
+    let (code, preview) = send_json(
+        &app,
+        "POST",
+        "/api/collections/preview",
+        Some(json!({"rule":rule})),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{preview}");
+    assert_eq!(preview["count"], 1);
+    assert_eq!(preview["members"][0]["id"], "chatgpt-clockskewguard");
+    assert_eq!(preview["membership_policy"]["truncated"], false);
+    for (query, count, truncated) in [
+        ("the zymovoltquadrant", 0, false),
+        ("clockskewguard postgres stylesheet", 2, true),
+    ] {
+        let (code, page) = send_json(
+            &app,
+            "POST",
+            "/api/collections/preview",
+            Some(json!({"rule":{"q":query}})),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{page}");
+        assert_eq!(page["count"], count);
+        assert_eq!(
+            page["membership_policy"],
+            json!({"kind":"ranked","cap":2,"truncated":truncated})
+        );
+    }
+    assert!(state.collections.list_collections().unwrap().is_empty());
+    let (code, created) = send_json(
+        &app,
+        "POST",
+        "/api/collections",
+        Some(json!({"name":"Skew", "rule":rule})),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+    let cid = created["id"].as_str().unwrap();
+    let path = format!("/api/collections/{cid}");
+    state
+        .collections
+        .set_member(cid, "chatgpt-postgres", "include")
+        .unwrap();
+    state
+        .collections
+        .set_member(cid, "chatgpt-clockskewguard", "exclude")
+        .unwrap();
+    let (_, edited) = send_json(
+        &app,
+        "POST",
+        "/api/collections/preview",
+        Some(json!({"collection_id":cid, "rule":rule})),
+    )
+    .await;
+    let (_, saved) = send_json(&app, "GET", &path, None).await;
+    assert_eq!(edited["count"], 1);
+    assert_eq!(saved["count"], edited["count"]);
+    assert_eq!(edited["members"][0]["id"], "chatgpt-postgres");
+    assert_eq!(saved["members"][0]["id"], edited["members"][0]["id"]);
+    assert_eq!(saved["overview"]["totals"]["cost"], 1.25);
+    let (code, answer) = send_json(
+        &app,
+        "POST",
+        &format!("{path}/ask"),
+        Some(json!({
+            "question": "Find conversations about postgres or clockskewguard"
+        })),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+    let events = answer.as_str().unwrap();
+    assert!(events.contains("chatgpt-postgres"), "{events}");
+    assert!(!events.contains("chatgpt-clockskewguard"), "{events}");
+}
+
+#[tokio::test]
+async fn refreshes_legacy_watched_rows_once_without_losing_pins_or_tags() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("vscode");
+    seed_vscode_fixture(&root);
+    let mut cfg = Config::for_data_dir(tmp.path().join("data"));
+    disable_all_sources(&mut cfg);
+    cfg.source_overrides.insert(
+        "vscode".into(),
+        SourceConfig {
+            key: "vscode".into(),
+            enabled: true,
+            roots: vec![root],
+            ..SourceConfig::new("vscode")
+        },
+    );
+    let state = AppState::new(cfg.clone()).unwrap();
+    state.ingest.ingest_all(false, false, None).unwrap();
+    state
+        .db
+        .conn()
+        .unwrap()
+        .execute_batch(
+            "DELETE FROM meta WHERE key = 'import_version:vscode';
+         ALTER TABLE code_blocks DROP COLUMN command_status;
+         PRAGMA user_version = 13;
+         UPDATE sessions SET repository = 'my-rust-repo', hidden = 1 WHERE id = 'vs-sess-1';
+         INSERT INTO tags(session_id, tag, manual) VALUES ('vs-sess-1', 'custom', 1);
+         INSERT INTO collections(id, name) VALUES ('reviews', 'Reviews');
+         INSERT INTO collection_members(collection_id,session_id) VALUES ('reviews','vs-sess-1');",
+        )
+        .unwrap();
+    drop(state);
+    let state = AppState::new(cfg).unwrap();
+    let res = state.ingest.ingest_all(false, false, None).unwrap();
+    assert_eq!(res["updated"], 2, "{res}");
+    let detail = state
+        .search
+        .get_session("vs-sess-1", 0, None, None, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(detail["repository"], "/tmp/my-rust-repo");
+    assert_eq!(detail["hidden"], 1);
+    assert_eq!(detail["manual_tags"], json!(["custom"]));
+    assert_eq!(
+        state
+            .collections
+            .collections_for_session("vs-sess-1")
+            .unwrap()[0]["manual_include"],
+        true
+    );
+    let incremental = state.ingest.ingest_all(false, false, None).unwrap();
+    assert_eq!(incremental["updated"], 0);
+    assert_eq!(incremental["sources"]["vscode"]["status"], "unchanged");
+}
+
+#[tokio::test]
 async fn legacy_python_sqlite_migrations_and_background_coordinator() {
     let tmp = tempdir().unwrap();
     let data_dir = tmp.path().join("legacy");
@@ -795,7 +1211,7 @@ async fn legacy_python_sqlite_migrations_and_background_coordinator() {
     );
     let state = AppState::new(cfg).unwrap();
 
-    // Verify migrations added documents.source_path and advanced user_version to 13.
+    // Verify migrations added documents.source_path and advanced user_version.
     {
         let conn = state.db.conn().unwrap();
         let ver: i64 = conn

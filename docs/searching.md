@@ -12,14 +12,24 @@ The toggle next to the search bar picks how a query is matched:
 |----------------------|----------------------------------------------|--------------------------------------------------------|
 | **Hybrid** (default) | Fuses keyword precision with semantic recall | Almost always — it's the best general default          |
 | **Semantic**         | Pure "find by meaning" via vector embeddings | You remember the *idea* but not the words              |
-| **Keyword**          | Classic exact-term FTS5 / BM25 search        | You know an exact identifier, error string, or command |
+| **Keyword**          | FTS5 prefix and phrase search with BM25      | You know an exact identifier, error string, or command |
 
-**Why hybrid wins.** Searching `how I fixed the auth timeout` will surface a
-session even if you actually wrote *"token expiry bug"* — semantic recall finds
-the meaning, while keyword precision keeps exact matches (function names, error
-codes) at the top. Under the hood Mark runs both rankers and merges them with
-**Reciprocal Rank Fusion (RRF)** at the chunk level, then picks the best-matching
-chunk per session.
+**Hybrid** searches the original query by meaning. For unquoted multi-word
+queries it also looks for keyword prefixes, ignoring common words like `how`,
+`to` and `the` so they don't admit a result on their own. Use **Keyword** to
+keep those words, or quote a phrase to require the words in order.
+
+Semantic candidates must clear a minimum cosine similarity for the active
+backend before ranking. For single terms, BGE also drops matches too far below
+the best candidate. Mark combines the remaining hits and keyword matches with
+**Reciprocal Rank Fusion (RRF)** and picks the best passage per session.
+If neither finds a match, the result is empty. [Related sessions](#related-sessions)
+are separate suggestions, not substitutes for search hits or Ask citations.
+
+The result bar shows **relative rank within this search**, not confidence.
+A score of `1` means the top-ranked hit, not a guaranteed answer. Changing the
+query or filters starts a new ranking; late responses to earlier searches are
+discarded.
 
 An empty query is not an error — it becomes a **browse** of everything, ordered
 by your chosen sort and narrowed by whatever facets are active.
@@ -45,8 +55,11 @@ Every filter is additive — combine as many as you like. The result count and a
 
 - **Source** — VS Code, Copilot CLI, Cline-family agents, Cursor, ChatGPT, and
   your own notes/uploads. See [Sources](sources.md).
-- **Repositories** — the repos a session touched (auto-detected from workspace
-  metadata).
+- **Repositories** — Mark keeps qualified names such as `north/core` and
+  `south/core` distinct, even when sessions have identical titles. If no
+  qualified name is available, Mark uses the local project path when known.
+  A saved short name such as `core` matches a qualified name or path only when
+  it identifies one repository. Select the full name to resolve ambiguity.
 - **Topics** — the locally generated topic tags (a tag cloud). You can also add
   or remove tags by hand. Selecting multiple topics uses **match all** semantics:
   a conversation must contain every selected topic. See
@@ -112,6 +125,10 @@ than regenerated chunk IDs and are not immutable snapshots of edited content.
 
 - Search responses include an additive `match` object containing `turn_index`,
   `source_type`, and `query`. Document matches have no turn target.
+- Ranked results identify `score_kind` as `relative_rank`. For the selected
+  passage, `keyword_bm25` is the raw FTS5 score (lower is better) and
+  `semantic_similarity` is cosine similarity (higher is better). A signal is
+  `null` if that ranker did not return the passage.
 - `GET /api/sessions/{id}?turn_index=39` loads the normal-sized page containing
   that zero-based turn and reports `target_turn_found` plus `turns_offset`.
 - `GET /api/sessions/{id}/matches?q=...` returns ordered, deduplicated

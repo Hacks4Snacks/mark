@@ -105,7 +105,8 @@ CREATE TABLE IF NOT EXISTS code_blocks (
     session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     turn_index  INTEGER,
     language    TEXT,
-    content     TEXT
+    content     TEXT,
+    command_status TEXT
 );
 
 CREATE TABLE IF NOT EXISTS tags (

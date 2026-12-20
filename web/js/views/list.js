@@ -15,8 +15,10 @@ import { toggleSaveCollectionBtn } from "./collections.js";
 
 let kbdIndex = -1;        // keyboard-highlighted result card
 let resultGroups = {};    // gid -> [representative, ...near-duplicates]
+let searchRequest = 0;
 
 export async function doSearch(reset = true, opts = {}) {
+  const request = ++searchRequest;
   if (reset) state.limit = PAGE_SIZE;
   if (!opts.keepView) showList();
   const params = new URLSearchParams();
@@ -33,19 +35,29 @@ export async function doSearch(reset = true, opts = {}) {
 
   renderActiveFilters();
   if (reset) {
+    $("#listCount").textContent = "";
     $("#results").innerHTML = Array(4).fill(
       '<div class="skeleton"><div class="sk-line lg"></div><div class="sk-line row"></div><div class="sk-line sm"></div></div>'
     ).join("");
   }
   try {
     const data = await api("/api/search?" + params); // empty q falls back to browse server-side
+    if (request !== searchRequest) return;
     renderResults(data, reset);
   } catch (e) {
+    if (request !== searchRequest) return;
+    $("#listCount").textContent = "";
     $("#results").innerHTML = `<div class="empty"><div class="big">${icon("alert", { size: 40 })}</div>${esc(e.message)}</div>`;
   }
 }
 
-export const run = debounce(() => doSearch(true), 180);
+const scheduleSearch = debounce(request => {
+  if (request === searchRequest) doSearch(true);
+}, 180);
+
+export function run() {
+  scheduleSearch(++searchRequest);
+}
 
 function loadMore() {
   state.limit += PAGE_SIZE;
@@ -75,7 +87,7 @@ function renderResults(data, animate = true) {
   const order = [];
   const seen = new Map();
   for (const r of results) {
-    const key = normTitle(r.title);
+    const key = JSON.stringify([r.repository || r.repo_path || "", normTitle(r.title)]);
     if (seen.has(key)) {
       resultGroups[seen.get(key)].push(r);
     } else {
@@ -175,7 +187,9 @@ function wireEmptyActions() {
 }
 
 export function cardHTML(r, gid = "", groupSize = 1) {
-  const score = r.score != null ? `<div class="score" title="relevance"><i style="width:${Math.round(r.score * 100)}%"></i></div>` : "";
+  const similarity = Number.isFinite(r.semantic_similarity) ? `; cosine similarity ${r.semantic_similarity.toFixed(3)}` : "";
+  const rankLabel = `Relative rank within this search, not confidence${similarity}`;
+  const score = r.score != null ? `<div class="score" role="img" aria-label="${rankLabel}" title="${rankLabel}"><i style="width:${Math.round(r.score * 100)}%"></i></div>` : "";
   const repo = r.repository ? `<span class="pill">${icon("folder")} ${esc(r.repository)}</span>` : "";
   const src = `<span class="pill src-${r.source}">${srcMeta(r.source).icon} ${esc(srcMeta(r.source).label)}</span>`;
   const tags = (r.tags || []).slice(0, 4).map((t) => `<span class="t">${esc(t)}</span>`).join("");

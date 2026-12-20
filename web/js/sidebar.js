@@ -32,7 +32,7 @@ export async function loadFacets() {
     .join("") || `<span class="muted">—</span>`;
 
   $("#repoFilters").innerHTML = (f.repositories || [])
-    .map((r) => `<div class="facet" data-repo="${esc(r.name)}"><span class="name">${esc(r.name)}</span><span class="count">${r.count}</span></div>`)
+    .map((r) => `<div class="facet" data-repo="${esc(r.name)}" title="${esc(r.name)}"><span class="name">${esc(r.name)}</span><span class="count">${r.count}</span></div>`)
     .join("") || `<span class="muted">No repositories</span>`;
 
   $("#tagFilters").innerHTML = (f.tags || [])

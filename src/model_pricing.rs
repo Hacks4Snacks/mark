@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 const EMBEDDED_PRICING_JSON: &str = include_str!("../model_pricing.json");
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
 pub struct PriceEntry {
     pub input: f64,
     pub output: f64,
@@ -33,16 +33,9 @@ struct RegistryFile {
 
 #[derive(Debug, Deserialize)]
 struct ModelRecord {
-    pricing: PricingRecord,
-}
-
-#[derive(Debug, Deserialize)]
-struct PricingRecord {
-    input: f64,
-    output: f64,
-    cached_input: f64,
-    cache_write_5m: Option<f64>,
-    cache_write_1h: Option<f64>,
+    pricing: PriceEntry,
+    #[serde(default)]
+    aliases: Vec<String>,
 }
 
 pub fn normalise_model_name(name: &str) -> String {
@@ -54,17 +47,10 @@ static BUILTIN_PRICING: LazyLock<HashMap<String, PriceEntry>> = LazyLock::new(||
         serde_json::from_str(EMBEDDED_PRICING_JSON).expect("embedded model_pricing.json is valid");
     reg.models
         .into_iter()
-        .map(|(k, v)| {
-            (
-                k,
-                PriceEntry {
-                    input: v.pricing.input,
-                    output: v.pricing.output,
-                    cached_input: v.pricing.cached_input,
-                    cache_write_5m: v.pricing.cache_write_5m,
-                    cache_write_1h: v.pricing.cache_write_1h,
-                },
-            )
+        .flat_map(|(name, record)| {
+            std::iter::once(name)
+                .chain(record.aliases)
+                .map(move |key| (key, record.pricing))
         })
         .collect()
 });
@@ -222,6 +208,39 @@ mod tests {
 
         let fallback = price_entry_for(Some("completely-unknown-model"), None);
         assert!(fallback.input > 0.0);
+    }
+
+    #[test]
+    fn aliases_respect_specific_models_and_custom_tables() {
+        for (alias, canonical) in [
+            ("openai/GPT_5.6", "gpt-5.6-sol"),
+            ("gpt-daybreak-red-latest", "gpt-5.6-cyber"),
+            ("Composer 2.5 (Fast)", "composer-2.5-fast"),
+            ("grok-build-latest", "grok-4.5"),
+        ] {
+            assert_eq!(
+                price_entry_for(Some(alias), None),
+                price_entry_for(Some(canonical), None)
+            );
+        }
+        assert_eq!(
+            compute_cost(Some("gpt-5.6"), None, 100_000, 0, 0, 0, true, 0, true),
+            0.5
+        );
+        assert_eq!(price_entry_for(Some("gpt-5.6-luna"), None).input, 0.2);
+        assert_eq!(
+            price_entry_for(Some("unknown-id"), None),
+            price_entry_for(None, None)
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let custom = dir.path().join("pricing.json");
+        std::fs::write(&custom, r#"{"gpt-5.6":[7,9,1],"_default":[2,3,1]}"#).unwrap();
+        assert_eq!(price_entry_for(Some("GPT_5_6"), Some(&custom)).input, 7.0);
+        assert_eq!(
+            price_entry_for(Some("grok-build-latest"), Some(&custom)).input,
+            2.0
+        );
     }
 
     #[test]

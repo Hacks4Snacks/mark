@@ -115,6 +115,7 @@ fn has_real_text(content: Option<&Value>) -> bool {
 
 fn cline_turns(messages: &[Value]) -> Vec<TurnInput> {
     let mut turns: Vec<TurnInput> = Vec::new();
+    let mut commands = super::MessageCommands::default();
     let mut cur_user: Option<String> = None;
     let mut cur_asst: Vec<String> = Vec::new();
     let mut cur_ts: Option<Value> = None;
@@ -153,6 +154,7 @@ fn cline_turns(messages: &[Value]) -> Vec<TurnInput> {
         };
         let role = obj.get("role").and_then(|v| v.as_str());
         let content = obj.get("content");
+        commands.observe(turns.len(), role, content);
         let ts = obj.get("ts").cloned();
         if role == Some("user") && has_real_text(content) {
             flush(&mut turns, &mut cur_user, &mut cur_asst, &mut cur_ts);
@@ -168,6 +170,7 @@ fn cline_turns(messages: &[Value]) -> Vec<TurnInput> {
         }
     }
     flush(&mut turns, &mut cur_user, &mut cur_asst, &mut cur_ts);
+    commands.attach(&mut turns);
     turns
 }
 

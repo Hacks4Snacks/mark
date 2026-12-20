@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use rusqlite::{Connection, OpenFlags, params};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::attachments;
@@ -16,12 +16,13 @@ use crate::persist::{
     record_file_signature, write_session_tx,
 };
 use crate::sources::{
-    IngestCounts, ProgressCb, WatchedSource, cleanup_snapshot, dedup_strings, derive_title,
-    epoch_ms_val_to_iso, estimate_metrics, extract_code_blocks, extract_urls, file_ctime_ns,
-    file_mtime_ns, repo_from_cwd, snapshot_sqlite, tool_trace, ts_diff_seconds, uri_str_to_path,
+    IngestCounts, ProgressCb, WatchedSource, attach_command, cleanup_snapshot, command_status,
+    dedup_strings, derive_title, epoch_ms_val_to_iso, estimate_metrics, extract_code_blocks,
+    extract_urls, file_ctime_ns, file_mtime_ns, repo_from_cwd, snapshot_sqlite, tool_command,
+    tool_trace, ts_diff_seconds, uri_str_to_path,
 };
 
-const INGEST_VERSION: i64 = 2;
+const INGEST_VERSION: i64 = 3;
 
 const FILE_WRITE_TOOLS: &[&str] = &[
     "create",
@@ -92,7 +93,7 @@ fn read_session_metrics(
     let mut first_ts: Option<String> = None;
     let mut last_ts: Option<String> = None;
     let mut start_model: Option<String> = None;
-    let mut out_acc: i64 = 0;
+    let mut message_outputs: HashMap<Option<String>, i64> = HashMap::new();
     let mut msg_models: HashMap<String, usize> = HashMap::new();
     let mut shutdown: Option<Map<String, Value>> = None;
 
@@ -129,16 +130,18 @@ fn read_session_metrics(
                 }
             }
             Some("assistant.message") => {
-                out_acc += data
-                    .get("outputTokens")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
-                if let Some(m) = data
+                let message_model = data
                     .get("model")
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
-                {
-                    *msg_models.entry(m.to_string()).or_insert(0) += 1;
+                    .map(String::from);
+                if let Some(name) = &message_model {
+                    *msg_models.entry(name.clone()).or_default() += 1;
+                }
+                if let Some(tokens) = data.get("outputTokens").and_then(Value::as_i64) {
+                    *message_outputs
+                        .entry(message_model.or_else(|| start_model.clone()))
+                        .or_default() += tokens;
                 }
             }
             Some("session.shutdown") => {
@@ -150,33 +153,33 @@ fn read_session_metrics(
 
     let mut inp = 0i64;
     let mut outp = 0i64;
-    let mut cread = 0i64;
-    let mut cwrite = 0i64;
+    let mut cost = 0.0;
     let mut premium: Option<f64> = None;
     let mut aiu: Option<f64> = None;
     let mut model = start_model;
 
     if let Some(ref sd) = shutdown {
         if let Some(mm) = sd.get("modelMetrics").and_then(|v| v.as_object()) {
-            for v in mm.values() {
-                if let Some(usage) = v.get("usage").and_then(|u| u.as_object()) {
-                    inp += usage
-                        .get("inputTokens")
-                        .and_then(|x| x.as_i64())
-                        .unwrap_or(0);
-                    outp += usage
-                        .get("outputTokens")
-                        .and_then(|x| x.as_i64())
-                        .unwrap_or(0);
-                    cread += usage
-                        .get("cacheReadTokens")
-                        .and_then(|x| x.as_i64())
-                        .unwrap_or(0);
-                    cwrite += usage
-                        .get("cacheWriteTokens")
-                        .and_then(|x| x.as_i64())
-                        .unwrap_or(0);
-                }
+            for (name, metrics) in mm {
+                let Some(usage) = metrics.get("usage").and_then(Value::as_object) else {
+                    continue;
+                };
+                let tokens = |field: &str| usage.get(field).and_then(Value::as_i64).unwrap_or(0);
+                let input = tokens("inputTokens");
+                let output = tokens("outputTokens");
+                inp += input;
+                outp += output;
+                cost += model_pricing::compute_cost(
+                    Some(name),
+                    cfg.pricing_file.as_deref(),
+                    input,
+                    output,
+                    tokens("cacheReadTokens"),
+                    tokens("cacheWriteTokens"),
+                    true,
+                    0,
+                    false,
+                );
             }
             if model.is_none() {
                 model = mm.keys().next().cloned();
@@ -195,14 +198,27 @@ fn read_session_metrics(
             .and_then(|v| v.as_f64())
             .map(|n| ((n / 1e9) * 1000.0).round() / 1000.0);
     }
-    if outp == 0 {
-        outp = out_acc;
-    }
     if model.is_none() {
         model = msg_models
             .into_iter()
             .max_by_key(|(_, c)| *c)
             .map(|(m, _)| m);
+    }
+    if outp == 0 {
+        for (name, tokens) in message_outputs {
+            outp += tokens;
+            cost += model_pricing::compute_cost(
+                name.as_deref().or(model.as_deref()),
+                cfg.pricing_file.as_deref(),
+                0,
+                tokens,
+                0,
+                0,
+                true,
+                0,
+                false,
+            );
+        }
     }
     let mut duration = ts_diff_seconds(first_ts.as_deref(), last_ts.as_deref());
     if duration.is_none()
@@ -212,18 +228,6 @@ fn read_session_metrics(
         duration = ts_diff_seconds(start_iso.as_deref(), Some(lt));
     }
 
-    let cost = model_pricing::compute_cost(
-        model.as_deref(),
-        cfg.pricing_file.as_deref(),
-        inp,
-        outp,
-        cread,
-        cwrite,
-        true,
-        0,
-        true,
-    );
-
     Some(SessionMetrics {
         duration_seconds: duration,
         model,
@@ -231,7 +235,7 @@ fn read_session_metrics(
         output_tokens: Some(outp),
         premium_requests: premium,
         aiu,
-        est_cost_usd: Some(cost),
+        est_cost_usd: Some((cost * 10_000.0).round() / 10_000.0),
         tokens_estimated: if inp == 0 && outp == 0 { 1 } else { 0 },
     })
 }
@@ -551,6 +555,7 @@ fn events_to_turns(session_id: &str, state_dir: &Path) -> Option<(Vec<TurnInput>
     let mut drafts: Vec<DraftTurn> = Vec::new();
     let mut files_modified: Vec<String> = Vec::new();
     let mut ledger: HashMap<String, WriteLedgerEntry> = HashMap::new();
+    let mut commands = Vec::new();
 
     let ensure_draft = |drafts: &mut Vec<DraftTurn>, ts: Option<String>| -> usize {
         if drafts.is_empty() {
@@ -642,12 +647,17 @@ fn events_to_turns(session_id: &str, state_dir: &Path) -> Option<(Vec<TurnInput>
                     drafts[di].tools.push(n.to_string());
                 }
                 let fp = tool_file_path(nm, args);
-                if let Some(call_id) = data
+                let call_id = data
                     .get("toolCallId")
                     .and_then(|v| v.as_str())
                     .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                    .filter(|s| !s.is_empty());
+                if let (Some(name), Some(input)) = (nm, args)
+                    && let Some(command) = tool_command(name, input, None)
                 {
+                    commands.push((di, call_id.map(String::from), command));
+                }
+                if let Some(call_id) = call_id {
                     let entry =
                         ledger
                             .entry(call_id.to_string())
@@ -680,7 +690,7 @@ fn events_to_turns(session_id: &str, state_dir: &Path) -> Option<(Vec<TurnInput>
                     .push(("tool".into(), tool_trace(nm, args)));
             }
             Some("tool.execution_complete") => {
-                let success = data.get("success").and_then(|v| v.as_bool());
+                let success = super::tool_result_success(&ev["data"]);
                 if let Some(call_id) = data
                     .get("toolCallId")
                     .and_then(|v| v.as_str())
@@ -744,26 +754,57 @@ fn events_to_turns(session_id: &str, state_dir: &Path) -> Option<(Vec<TurnInput>
         }
     }
 
-    let turns: Vec<TurnInput> = drafts
-        .into_iter()
-        .map(finish_draft)
-        .filter(|t| !t.user_message.is_empty() || !t.assistant_response.is_empty())
-        .collect();
+    let mut turns: Vec<TurnInput> = drafts.into_iter().map(finish_draft).collect();
+    for (index, id, mut command) in commands {
+        if let Some(entry) = id.as_ref().and_then(|key| ledger.get(key))
+            && !entry.invalid
+            && entry.starts == 1
+            && entry.terminals.len() == 1
+        {
+            command.command_status = Some(command_status(entry.terminals[0]));
+        }
+        attach_command(&mut turns[index], command);
+    }
+    turns.retain(|turn| !turn.user_message.is_empty() || !turn.assistant_response.is_empty());
     Some((turns, dedup_strings(files_modified)))
 }
 
 fn hash_cli_session(
-    updated_at: Option<&str>,
+    session: &StoredCliSession,
+    metrics: &SessionMetrics,
     turns: &[TurnInput],
     files_modified: &[String],
     artifact_signature: &str,
 ) -> String {
     let mut h = Sha256::new();
+    h.update(INGEST_VERSION.to_le_bytes());
     h.update(format!("attachment-capture-v{}\0", attachments::CAPTURE_VERSION).as_bytes());
-    h.update(updated_at.unwrap_or("").as_bytes());
+    h.update(
+        json!([
+            session.updated_at,
+            session.repository,
+            session.cwd,
+            metrics.model,
+            metrics.input_tokens,
+            metrics.output_tokens,
+            metrics.est_cost_usd,
+            metrics.premium_requests,
+            metrics.aiu,
+            metrics.duration_seconds,
+            metrics.tokens_estimated,
+        ])
+        .to_string()
+        .as_bytes(),
+    );
     for t in turns {
         h.update(t.user_message.as_bytes());
         h.update(t.assistant_response.as_bytes());
+        for command in &t.code_blocks {
+            if let Some(status) = command.command_status {
+                h.update(b"\0command\0");
+                h.update(status.as_bytes());
+            }
+        }
         for p in &t.files {
             h.update(b"\0write\0");
             h.update(p.as_bytes());
@@ -1072,7 +1113,17 @@ impl WatchedSource for CopilotCliSource {
                 }
 
                 let is_stored = stored_opt.is_some();
-                let s = stored_opt.unwrap_or_else(|| event_session_metadata(&sid, &state_dir));
+                let mut s = stored_opt.unwrap_or_else(|| event_session_metadata(&sid, &state_dir));
+                if is_stored
+                    && !s
+                        .repository
+                        .as_deref()
+                        .is_some_and(|name| name.contains('/'))
+                {
+                    let metadata = event_session_metadata(&sid, &state_dir);
+                    s.repository = metadata.repository.or(s.repository);
+                    s.cwd = s.cwd.or(metadata.cwd);
+                }
                 let (turns, mut files_modified) = match events_to_turns(&sid, &state_dir) {
                     Some((t, fm)) if !t.is_empty() => (t, fm),
                     _ if is_stored => match &ro {
@@ -1087,20 +1138,19 @@ impl WatchedSource for CopilotCliSource {
 
                 files_modified.extend(art_files.iter().cloned());
                 files_modified = dedup_strings(files_modified);
-                let content_hash =
-                    hash_cli_session(s.updated_at.as_deref(), &turns, &files_modified, &art_sig);
-                let prior = existing.get(&sid);
-                if !rebuild && prior.is_some_and(|h| h == &content_hash) {
-                    record_file_signature(conn, &format!("cli:{sid}"), &sig)?;
-                    counts.skipped += 1;
-                    continue;
-                }
-
                 let mut metrics = read_session_metrics(cfg, &sid, &state_dir)
                     .unwrap_or_else(|| estimate_metrics(cfg, &turns));
                 if metrics.duration_seconds.is_none() {
                     metrics.duration_seconds =
                         ts_diff_seconds(s.created_at.as_deref(), s.updated_at.as_deref());
+                }
+                let content_hash =
+                    hash_cli_session(&s, &metrics, &turns, &files_modified, &art_sig);
+                let prior = existing.get(&sid);
+                if !rebuild && prior.is_some_and(|h| h == &content_hash) {
+                    record_file_signature(conn, &format!("cli:{sid}"), &sig)?;
+                    counts.skipped += 1;
+                    continue;
                 }
 
                 let mut agent_files: Vec<String> = files_modified.clone();
@@ -1236,5 +1286,37 @@ impl WatchedSource for CopilotCliSource {
             cleanup_snapshot(&snap);
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_cost_uses_each_models_inclusive_cache_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = Config::for_data_dir(dir.path());
+        let session = dir.path().join("mixed");
+        fs::create_dir(&session).unwrap();
+        for current in ["gpt-6-luna", "gpt-6.3-astra"] {
+            for (cached, expected) in [(false, 0.81), (true, 0.7263)] {
+                let factor = i64::from(cached);
+                let event = json!({"type":"session.shutdown", "data":{
+                    "currentModel":current, "modelMetrics":{
+                        "gpt-6-luna":{"usage":{"inputTokens":100000,"outputTokens":5000*factor,
+                            "cacheReadTokens":30000*factor,"cacheWriteTokens":20000*factor}},
+                        "gpt-6.3-astra":{"usage":{"inputTokens":100000,"outputTokens":5000*factor,
+                            "cacheReadTokens":40000*factor,"cacheWriteTokens":10000*factor}}
+                    }
+                }});
+                fs::write(session.join("events.jsonl"), event.to_string()).unwrap();
+                let metrics = read_session_metrics(&cfg, "mixed", dir.path()).unwrap();
+                assert_eq!(metrics.model.as_deref(), Some(current));
+                assert_eq!(metrics.input_tokens, Some(200_000));
+                assert_eq!(metrics.output_tokens, Some(10_000 * factor));
+                assert_eq!(metrics.est_cost_usd, Some(expected));
+            }
+        }
     }
 }

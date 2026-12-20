@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use crate::config::Config;
 use crate::db::{Db, TempTurnTable};
 use crate::embeddings::EmbeddingEngine;
-use crate::search::{SearchService, SessionScope};
+use crate::search::{SearchService, SessionScope, retrieval_token};
 use crate::sources::parse_iso;
 
 const CHAT_TEMPLATE_TOKEN_MARGIN: usize = 256;
@@ -96,18 +96,6 @@ static LATEST_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:most recent|latest|newest)\b").unwrap());
 static RECENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\brecent(?:ly)?\b").unwrap());
 static LEADING_AND_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*and\s+").unwrap());
-
-static RETRIEVAL_STOP_WORDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
-    [
-        "a", "about", "an", "and", "are", "did", "do", "for", "from", "how", "i", "in", "is", "me",
-        "my", "of", "on", "our", "please", "session", "sessions", "show", "tell", "the", "this",
-        "took", "to", "us", "was", "we", "were", "what", "when", "where", "which", "who", "why",
-        "you", "your", "he", "her", "hers", "him", "his", "it", "its", "she", "their", "theirs",
-        "them", "they",
-    ]
-    .into_iter()
-    .collect()
-});
 
 #[derive(Debug, Clone)]
 pub struct AskQueryPlan {
@@ -316,15 +304,7 @@ pub fn plan_query(
 
     let tokens: Vec<String> = RETRIEVAL_TOKEN_RE
         .find_iter(&retrieval_text)
-        .filter_map(|m| {
-            let tok = m.as_str();
-            let lower = tok.to_lowercase();
-            if !RETRIEVAL_STOP_WORDS.contains(lower.as_str()) || (tok == "IT" || tok == "US") {
-                Some(lower)
-            } else {
-                None
-            }
-        })
+        .filter_map(|term| retrieval_token(term.as_str()))
         .collect();
     let retrieval_query = tokens.join(" ");
     if intent == "lookup" && activity_request && retrieval_query.is_empty() {
@@ -705,6 +685,9 @@ impl AskService {
                     "source_type": "session_summary",
                     "timestamp": updated_at,
                     "score": row.get("score").cloned().unwrap_or(Value::Null),
+                    "score_kind": row.get("score_kind"),
+                    "keyword_bm25": row.get("keyword_bm25"),
+                    "semantic_similarity": row.get("semantic_similarity"),
                     "rerank_score": Value::Null,
                     "excerpt": excerpt,
                     "prompt_excerpt": summary,
@@ -890,6 +873,9 @@ impl AskService {
                 "source_type": p.get("source_type").cloned().unwrap_or(Value::Null),
                 "timestamp": p.get("timestamp").cloned().unwrap_or(Value::Null),
                 "score": p.get("score").cloned().unwrap_or(Value::Null),
+                "score_kind": p.get("score_kind"),
+                "keyword_bm25": p.get("keyword_bm25"),
+                "semantic_similarity": p.get("semantic_similarity"),
                 "rerank_score": p.get("rerank_score").cloned().unwrap_or(Value::Null),
                 "context_turns": context_turns,
                 "excerpt": truncate_str(content, self.cfg.ask_source_excerpt_chars),

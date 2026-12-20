@@ -33,6 +33,7 @@ These pages go deeper than the [project README](../README.md). Start with
 | [Running in Docker](docker.md)                    | The Compose setup, read-only mounts, customising per-OS                          |
 | [Configuration reference](configuration.md)       | Every `MARK_*` environment variable in one table                                 |
 | [FAQ & troubleshooting](faq.md)                   | Common questions, privacy, performance, fixes                                    |
+| [Product review & backlog](product-backlog.md)    | Usability findings, proposed features, priorities and success criteria           |
 
 ## Core principles
 

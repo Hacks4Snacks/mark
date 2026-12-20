@@ -61,7 +61,10 @@ fn format_hit(s: &Value) -> String {
         facts.push(when.chars().take(10).collect());
     }
     if let Some(score) = s.get("score").and_then(|v| v.as_f64()) {
-        facts.push(format!("score {score}"));
+        facts.push(format!("relative rank {score}"));
+    }
+    if let Some(similarity) = s.get("semantic_similarity").and_then(|v| v.as_f64()) {
+        facts.push(format!("cosine similarity {similarity:.3}"));
     }
     let mut out = format!("- [{id}] {title}");
     if !facts.is_empty() {

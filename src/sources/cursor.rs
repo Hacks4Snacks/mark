@@ -18,7 +18,7 @@ use crate::persist::{
 use crate::sources::{
     IngestCounts, ProgressCb, WatchedSource, cleanup_snapshot, dedup_strings, derive_title,
     epoch_ms_val_to_iso, estimate_metrics, extract_code_blocks, extract_urls, file_mtime_ns,
-    friendly_repo, snapshot_sqlite, tool_trace, turns_duration, uri_to_path,
+    snapshot_sqlite, tool_trace, turns_duration, uri_to_path,
 };
 
 const BUBBLE_USER: i64 = 1;
@@ -35,7 +35,6 @@ const FILE_ARG_KEYS: &[&str] = &[
 #[derive(Debug, Clone, Default)]
 struct CursorRepo {
     workspace_id: Option<String>,
-    name: Option<String>,
     path: Option<String>,
 }
 
@@ -67,7 +66,6 @@ fn load_workspace_map(roots: &[PathBuf]) -> HashMap<String, CursorRepo> {
                 .and_then(|s| serde_json::from_str::<Value>(&s).ok())
                 .and_then(|v| v.get("folder").cloned());
             let path = uri_to_path(folder.as_ref());
-            let name = friendly_repo(path.as_deref());
 
             let Some(con) = ro_connect(&wsdb) else {
                 continue;
@@ -94,7 +92,6 @@ fn load_workspace_map(roots: &[PathBuf]) -> HashMap<String, CursorRepo> {
                             cid.to_string(),
                             CursorRepo {
                                 workspace_id: Some(ws_id.clone()),
-                                name: name.clone(),
                                 path: path.clone(),
                             },
                         );
@@ -122,7 +119,11 @@ fn looks_like_path(s: &str) -> bool {
     !trimmed.is_empty() && (trimmed.contains('/') || trimmed.contains('.'))
 }
 
-fn assistant_segment(bubble: &Map<String, Value>) -> (String, String, Vec<String>, Vec<String>) {
+fn assistant_segment(
+    bubble: &Map<String, Value>,
+    turn: usize,
+    commands: &mut super::MessageCommands,
+) -> (String, String, Vec<String>, Vec<String>) {
     let mut text = bubble
         .get("text")
         .and_then(|v| v.as_str())
@@ -148,6 +149,11 @@ fn assistant_segment(bubble: &Map<String, Value>) -> (String, String, Vec<String
     {
         tools.push(name.to_string());
         let args = parse_raw_args(tfd.get("rawArgs"));
+        let result = parse_raw_args(tfd.get("result"));
+        if let Some(command) = super::tool_command(name, &args, super::tool_result_success(&result))
+        {
+            commands.calls.push((turn, command));
+        }
         if let Some(obj) = args.as_object() {
             for key in FILE_ARG_KEYS {
                 if let Some(s) = obj.get(*key).and_then(|v| v.as_str())
@@ -180,6 +186,7 @@ fn assistant_segment(bubble: &Map<String, Value>) -> (String, String, Vec<String
 
 fn composer_turns(bubbles: &[Map<String, Value>]) -> Vec<TurnInput> {
     let mut turns: Vec<TurnInput> = Vec::new();
+    let mut commands = super::MessageCommands::default();
     let mut cur_user: Option<String> = None;
     let mut cur_asst: Vec<String> = Vec::new();
     let mut cur_think: Vec<String> = Vec::new();
@@ -236,7 +243,7 @@ fn composer_turns(bubbles: &[Map<String, Value>]) -> Vec<TurnInput> {
                 cur_user = Some(txt.to_string());
             }
         } else if btype == Some(BUBBLE_ASSISTANT) {
-            let (seg, thinking, tools, files) = assistant_segment(b);
+            let (seg, thinking, tools, files) = assistant_segment(b, turns.len(), &mut commands);
             if !seg.is_empty() {
                 cur_asst.push(format!("{seg}\n\n"));
             }
@@ -255,6 +262,7 @@ fn composer_turns(bubbles: &[Map<String, Value>]) -> Vec<TurnInput> {
         &mut cur_tools,
         &mut cur_files,
     );
+    commands.attach(&mut turns);
     turns
 }
 
@@ -582,7 +590,8 @@ impl WatchedSource for CursorSource {
                     source_adapter: Some("cursor".into()),
                     title,
                     workspace_id: repo.and_then(|r| r.workspace_id.clone()),
-                    repository: repo.and_then(|r| r.name.clone()),
+                    repository: repo
+                        .and_then(|info| super::repo_from_cwd(None, info.path.as_deref())),
                     repo_path: repo.and_then(|r| r.path.clone()),
                     requester: None,
                     responder: Some("cursor".into()),

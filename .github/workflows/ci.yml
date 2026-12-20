@@ -61,6 +61,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run Rust unit & integration tests
         run: cargo test --locked ${{ matrix.flags }}
+      - name: Test search request ordering and repository grouping
+        if: matrix.label == 'default-semantic'
+        run: node --test tests/search-list.test.mjs
 
   build:
     name: Build & smoke test release binaries

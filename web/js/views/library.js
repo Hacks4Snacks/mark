@@ -17,6 +17,7 @@ let snippetFacetRequest = 0;
 let solutionRequest = 0;
 const solutionState = { q: "", tag: "", status: "", favorite: false, offset: 0 };
 const STATUS_LABELS = { needs_review: "Needs review", verified: "Verified", outdated: "Outdated" };
+const COMMAND_LABELS = { suggested: "Suggested", succeeded: "Succeeded", failed: "Failed", unknown: "Outcome unknown" };
 const jsonRequest = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export async function showLibrary(opts = {}) {
@@ -190,6 +191,9 @@ function snippetCardHTML(s, i, query) {
   const lang = s.language || "text";
   const repo = s.repository ? ` · ${esc(s.repository)}` : "";
   const timestamp = s.updated_at || s.created_at;
+  const tone = s.command_status === "succeeded" ? "good" : s.command_status === "failed" ? "warning" : "";
+  const outcome = Object.hasOwn(COMMAND_LABELS, s.command_status)
+    ? `<span class="health-badge ${tone}" data-command-status="${s.command_status}">${COMMAND_LABELS[s.command_status]}</span> ` : "";
   return `<div class="snip-card">
     <div class="snip-head">
       <span class="snip-lang">${esc(lang)}</span>
@@ -197,7 +201,7 @@ function snippetCardHTML(s, i, query) {
       <button class="snip-copy" data-idx="${i}" type="button" aria-label="Copy snippet" title="Copy snippet">${icon("copy", { size: 14 })}</button>
       <button class="btn btn-ghost snip-save" data-idx="${i}" type="button">${icon("plus", { size: 14 })} Save solution</button>
     </div>
-    <p class="snip-date" title="${esc(timestamp || "No session timestamp recorded")}">${timestamp ? `Session ${s.updated_at ? "updated" : "created"} ${fmtDate(timestamp)}` : "Session date unknown"}</p>
+    <p class="snip-date" title="${esc(timestamp || "No session timestamp recorded")}">${outcome}${timestamp ? `Session ${s.updated_at ? "updated" : "created"} ${fmtDate(timestamp)}` : "Session date unknown"}</p>
     <pre class="snip-code"><code>${esc(s.content)}</code></pre>
   </div>`;
 }

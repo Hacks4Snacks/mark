@@ -17,6 +17,7 @@ import { streamAsk } from "./ask.js";
 const COLL_COLORS = new Set(["purple", "cyan", "green", "amber", "rose"]);
 
 let collDialogState = { mode: "create", id: null, rule: null, pendingSession: null };
+let previewRequest = 0;
 let gridCollections = [];
 let gridQuery = "";
 let gridKind = "all";
@@ -572,17 +573,35 @@ function syncRuleModeVisibility() {
   if (modeEl) modeEl.hidden = !$("#collRuleQ").value.trim();
 }
 
-function updateRulePreview() {
-  const rule = readRuleFromDialog();
-  const prev = $("#collRulePreview");
-  if (!prev) return;
-  if (rule && !ruleIsEmpty(rule)) {
-    prev.hidden = false;
-    prev.innerHTML = `<span class="crs-label">Preview</span> ${ruleSummary(rule)}`;
-  } else {
-    prev.hidden = true;
-    prev.innerHTML = "";
+const loadRulePreview = debounce(async (request, rule) => {
+  const current = () => request === previewRequest && $("#collectionDialog").open;
+  if (!current()) return;
+  const preview = $("#collRulePreview");
+  try {
+    const page = await api("/api/collections/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rule, collection_id: collDialogState.id, pending_session_id: collDialogState.pendingSession }),
+    });
+    if (!current()) return;
+    const titles = page.members.map(member => {
+      const label = [member.repository, member.title || "Untitled"].filter(Boolean).join(" / ");
+      return `<li title="${esc(label)}">${esc(label)}</li>`;
+    }).join("");
+    preview.innerHTML = `<strong>${page.count.toLocaleString()} ${page.count === 1 ? "session" : "sessions"}</strong>
+      ${membershipPolicyHTML(page)}${titles ? `<ul>${titles}</ul>` : ""}`;
+  } catch (error) {
+    if (current()) preview.textContent = `Preview unavailable: ${error.message}`;
   }
+}, 250);
+
+function updateRulePreview() {
+  const request = ++previewRequest;
+  const rule = readRuleFromDialog();
+  const preview = $("#collRulePreview");
+  preview.hidden = !rule && !collDialogState.id && !collDialogState.pendingSession;
+  preview.textContent = preview.hidden ? "" : "Checking membership...";
+  if (!preview.hidden) loadRulePreview(request, rule);
 }
 
 function wireDialogControls() {
@@ -604,7 +623,7 @@ function wireDialogControls() {
   ["collRuleQ", "collRuleRepo", "collRuleTags"].forEach((id) =>
     $(`#${id}`)?.addEventListener("input", () => { syncRuleModeVisibility(); updateRulePreview(); })
   );
-  ["collRuleSource", "collRuleFrom", "collRuleTo"].forEach((id) =>
+  ["collRuleSource", "collRuleFrom", "collRuleTo", "collRuleSort"].forEach((id) =>
     $(`#${id}`)?.addEventListener("change", updateRulePreview)
   );
   $$("#collRuleMode button").forEach((b) =>
@@ -669,7 +688,7 @@ export async function saveCollection() {
     description: $("#collDescription").value.trim() || null,
     color: selectedDialogColor(),
     pinned: $("#collPinned").checked,
-    rule,
+    rule: rule ?? {},
   };
   try {
     let coll;

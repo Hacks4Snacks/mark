@@ -122,6 +122,7 @@ fn clean_user_text(text: &str) -> String {
 
 fn claude_turns(events: &[Map<String, Value>]) -> Vec<TurnInput> {
     let mut turns: Vec<TurnInput> = Vec::new();
+    let mut commands = super::MessageCommands::default();
     let mut cur_user: Option<String> = None;
     let mut cur_asst: Vec<String> = Vec::new();
     let mut cur_thinking: Vec<String> = Vec::new();
@@ -176,6 +177,7 @@ fn claude_turns(events: &[Map<String, Value>]) -> Vec<TurnInput> {
             continue;
         };
         let content = msg.get("content");
+        commands.observe(turns.len(), kind, content);
         let ts = ev
             .get("timestamp")
             .and_then(|v| v.as_str())
@@ -243,6 +245,7 @@ fn claude_turns(events: &[Map<String, Value>]) -> Vec<TurnInput> {
         &mut cur_files,
         &mut cur_ts,
     );
+    commands.attach(&mut turns);
     turns
 }
 

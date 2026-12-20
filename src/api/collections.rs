@@ -11,7 +11,7 @@ use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::api::{ApiError, ApiResult, AppState};
-use crate::collections::CollectionRule;
+use crate::collections::{CollectionRule, parse_rule_value};
 use crate::config::{
     MAX_ASK_QUESTION_CHARS, MAX_ASK_SESSION_LIMIT, MAX_COLLECTION_DESCRIPTION_CHARS,
     MAX_COLLECTION_NAME_CHARS,
@@ -123,6 +123,43 @@ async fn api_create_collection(
         .get_collection(&cid)?
         .ok_or_else(|| ApiError::internal("created collection disappeared"))?;
     Ok(Json(created))
+}
+
+#[derive(Debug, Deserialize)]
+struct CollectionPreview {
+    collection_id: Option<String>,
+    pending_session_id: Option<String>,
+    rule: Option<Value>,
+}
+
+async fn api_preview_collection(
+    State(state): State<AppState>,
+    Json(body): Json<CollectionPreview>,
+) -> ApiResult<Json<Value>> {
+    let parsed = parse_rule_value(body.rule.as_ref());
+    if let Some(error) = parsed.error.as_ref() {
+        return Err(ApiError::unprocessable(error));
+    }
+    let svc = state.collections;
+    tokio::task::spawn_blocking(move || {
+        let cid = body.collection_id.as_deref();
+        if let Some(id) = cid && svc.get_collection(id)?.is_none() {
+            return Err(ApiError::not_found("collection not found"));
+        }
+        let resolved = svc.resolve_membership(cid, parsed, body.pending_session_id)?;
+        let sort = resolved.rule.as_ref().map_or("recent", |rule| rule.sort.as_str());
+        let members: Vec<_> = svc.member_cards(&resolved.ids, 0, Some(3), sort)?
+            .into_iter()
+            .map(|row| json!({"id": row["id"], "title": row["title"], "repository": row["repository"]}))
+            .collect();
+        Ok(Json(json!({
+            "count": resolved.ids.len(),
+            "membership_policy": resolved.policy,
+            "members": members,
+        })))
+    })
+    .await
+    .map_err(ApiError::internal)?
 }
 
 async fn api_collection(
@@ -350,6 +387,7 @@ pub fn router() -> Router<AppState> {
             "/api/collections",
             get(api_collections).post(api_create_collection),
         )
+        .route("/api/collections/preview", post(api_preview_collection))
         .route(
             "/api/collections/{cid}",
             get(api_collection)

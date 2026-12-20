@@ -263,27 +263,32 @@ pub fn friendly_repo(path: Option<&str>) -> Option<String> {
 }
 
 pub fn repo_from_cwd(repository: Option<&str>, cwd: Option<&str>) -> Option<String> {
-    if let Some(r) = repository.filter(|s| !s.is_empty()) {
-        return r
-            .trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .filter(|s| !s.is_empty())
-            .map(String::from);
+    let name = repository.and_then(|raw| {
+        let raw = raw.trim().trim_end_matches('/');
+        if raw.contains("://") {
+            let remote = reqwest::Url::parse(raw).ok()?;
+            let path = remote.path().trim_end_matches('/').trim_end_matches(".git");
+            return Some(format!("{}{path}", remote.host_str()?));
+        }
+        let name = raw.trim_end_matches(".git");
+        if let Some((_, remote)) = name.split_once('@')
+            && let Some((host, path)) = remote.split_once(':')
+        {
+            return Some(format!("{host}/{path}"));
+        }
+        (!name.is_empty()).then(|| name.to_owned())
+    });
+    if name.as_ref().is_some_and(|value| value.contains('/')) {
+        return name;
     }
-    let c = cwd?;
-    if c.is_empty() || c.contains("/.paperclip/") {
-        return None;
-    }
-    let trimmed = c.trim_end_matches('/');
-    if trimmed == home_dir().to_string_lossy() {
-        return None;
-    }
-    trimmed
-        .split('/')
-        .rev()
-        .find(|p| !p.is_empty())
+    cwd.map(|path| path.trim().trim_end_matches('/'))
+        .filter(|path| {
+            !path.is_empty()
+                && !path.contains("/.paperclip/")
+                && *path != home_dir().to_string_lossy()
+        })
         .map(String::from)
+        .or(name)
 }
 
 pub fn tool_call_label(args: Option<&Value>) -> String {
@@ -354,6 +359,125 @@ pub fn tool_trace(name: Option<&str>, args: Option<&Value>) -> String {
     format!("`▷ {name}`\n{fence}\n{label}\n{fence}")
 }
 
+#[derive(Default)]
+struct MessageCommands {
+    calls: Vec<(usize, CodeBlockInput)>,
+    indices: HashMap<String, usize>,
+}
+
+impl MessageCommands {
+    fn observe(&mut self, turn: usize, role: Option<&str>, content: Option<&Value>) {
+        let Some(blocks) = content.and_then(Value::as_array) else {
+            return;
+        };
+        for block in blocks {
+            match (role, block["type"].as_str()) {
+                (Some("assistant"), Some("tool_use")) => {
+                    let Some(mut command) = block["name"]
+                        .as_str()
+                        .and_then(|name| tool_command(name, &block["input"], None))
+                    else {
+                        continue;
+                    };
+                    if let Some(id) = block["id"].as_str().filter(|id| !id.is_empty()) {
+                        if let Some(prior) = self.indices.insert(id.to_string(), self.calls.len()) {
+                            self.calls[prior].1.command_status = Some("unknown");
+                        } else {
+                            command.command_status = None;
+                        }
+                    }
+                    self.calls.push((turn, command));
+                }
+                (Some("user"), Some("tool_result")) => {
+                    if let Some(index) = block["tool_use_id"]
+                        .as_str()
+                        .and_then(|id| self.indices.get(id))
+                    {
+                        let status = &mut self.calls[*index].1.command_status;
+                        let success = tool_result_success(block);
+                        *status = Some(if status.is_some() {
+                            "unknown"
+                        } else {
+                            command_status(success)
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn attach(self, turns: &mut [TurnInput]) {
+        for (index, mut command) in self.calls {
+            if let Some(turn) = turns.get_mut(index) {
+                command.command_status.get_or_insert("unknown");
+                attach_command(turn, command);
+            }
+        }
+    }
+}
+
+fn tool_command(name: &str, args: &Value, success: Option<bool>) -> Option<CodeBlockInput> {
+    let language = match name.to_ascii_lowercase().as_str() {
+        "bash" => "bash",
+        "powershell" | "pwsh" => "powershell",
+        "sh" | "shell" | "zsh" | "run_in_terminal" | "run_terminal_cmd" | "execute_command"
+        | "run_command" | "shell_command" => "shell",
+        _ => return None,
+    };
+    let line = &args["commandLine"];
+    let content = args["command"]
+        .as_str()
+        .or_else(|| line.as_str())
+        .or_else(|| line["userEdited"].as_str())
+        .or_else(|| line["toolEdited"].as_str())
+        .or_else(|| line["original"].as_str())?
+        .trim();
+    if content.is_empty() {
+        return None;
+    }
+    Some(CodeBlockInput {
+        language: Some(language.to_string()),
+        content: content.to_string(),
+        command_status: Some(command_status(success)),
+    })
+}
+
+fn tool_result_success(result: &Value) -> Option<bool> {
+    let mut signals = [result, &result["result"], &result["terminalCommandState"]]
+        .into_iter()
+        .flat_map(|record| {
+            [
+                record["exitCode"].as_i64().map(|code| code == 0),
+                record["success"].as_bool(),
+                record["is_error"].as_bool().map(|error| !error),
+            ]
+        })
+        .flatten();
+    let first = signals.next()?;
+    signals.all(|signal| signal == first).then_some(first)
+}
+
+fn command_status(success: Option<bool>) -> &'static str {
+    match success {
+        Some(true) => "succeeded",
+        Some(false) => "failed",
+        None => "unknown",
+    }
+}
+
+fn attach_command(turn: &mut TurnInput, command: CodeBlockInput) {
+    if command.content.contains('\n')
+        && let Some(index) = turn
+            .code_blocks
+            .iter()
+            .rposition(|block| block.language.is_none() && block.content == command.content)
+    {
+        turn.code_blocks.remove(index);
+    }
+    turn.code_blocks.push(command);
+}
+
 pub fn extract_code_blocks(text: &str) -> Vec<CodeBlockInput> {
     FENCE_RE
         .captures_iter(text)
@@ -366,6 +490,7 @@ pub fn extract_code_blocks(text: &str) -> Vec<CodeBlockInput> {
                     Some(lang.to_string())
                 },
                 content: cap[2].trim().to_string(),
+                command_status: None,
             }
         })
         .collect()

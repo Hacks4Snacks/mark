@@ -44,7 +44,9 @@ if your data lives elsewhere.)
 ### `search_history`
 
 Returns matching conversations with their id, title, source, repository, date,
-relevance score, and best-matching snippet. The agent passes a returned id to
+relative rank, cosine similarity when available, and best-matching snippet.
+Rank is local to the query, not confidence. When nothing matches, the tool
+reports no conversations. The agent passes a returned id to
 `get_session` to read the full conversation. Filters mirror the UI: restrict by
 `source` (`vscode`, `cli`, `cline`, `zoocode`, `cursor`, `chatgpt`, …) or `repo`.
 

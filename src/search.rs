@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -96,6 +97,57 @@ pub fn row_to_json_map(row: &Row<'_>) -> rusqlite::Result<Map<String, Value>> {
         map.insert(name, val);
     }
     Ok(map)
+}
+
+pub(crate) fn repository_filter(
+    column: &str,
+    repo: &str,
+    params: &mut Vec<rusqlite::types::Value>,
+) -> String {
+    params.push(repo.to_string().into());
+    if repo.contains('/') {
+        return format!("{column} = ?");
+    }
+    let suffix = format!("/{repo}");
+    params.push((suffix.chars().count() as i64).into());
+    params.push(suffix.into());
+    params.push(repo.to_string().into());
+    format!(
+        "{column} = COALESCE((SELECT MIN(repository) FROM sessions \
+        WHERE repository = ? OR substr(repository, -?) = ? \
+        HAVING COUNT(DISTINCT repository) = 1), ?)"
+    )
+}
+
+static RETRIEVAL_STOP_WORDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+    [
+        "a", "about", "an", "and", "are", "did", "do", "for", "from", "how", "i", "in", "is", "me",
+        "my", "of", "on", "our", "please", "session", "sessions", "show", "tell", "the", "this",
+        "took", "to", "us", "was", "we", "were", "what", "when", "where", "which", "who", "why",
+        "you", "your", "he", "her", "hers", "him", "his", "it", "its", "she", "their", "theirs",
+        "them", "they",
+    ]
+    .into_iter()
+    .collect()
+});
+
+pub(crate) fn retrieval_token(token: &str) -> Option<String> {
+    let lower = token.to_lowercase();
+    (!RETRIEVAL_STOP_WORDS.contains(lower.as_str()) || matches!(token, "IT" | "US"))
+        .then_some(lower)
+}
+
+fn lexical_input<'a>(query: &'a str, mode: &str) -> Cow<'a, str> {
+    if mode != "hybrid" || query.contains('"') || query.split_whitespace().nth(1).is_none() {
+        return Cow::Borrowed(query);
+    }
+    Cow::Owned(
+        TOKEN_RE
+            .find_iter(query)
+            .filter_map(|term| retrieval_token(term.as_str()))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 fn query_terms(q: &str) -> (Vec<Vec<String>>, Vec<String>) {
@@ -202,6 +254,8 @@ struct ChunkHit {
     chunk_id: i64,
     session_id: String,
     snippet: Option<String>,
+    bm25: Option<f64>,
+    similarity: Option<f32>,
 }
 
 fn fuse_lists(lists: &[Vec<ChunkHit>]) -> (HashMap<i64, f64>, HashMap<i64, ChunkHit>) {
@@ -210,7 +264,9 @@ fn fuse_lists(lists: &[Vec<ChunkHit>]) -> (HashMap<i64, f64>, HashMap<i64, Chunk
     for ranked in lists {
         for (rank, item) in ranked.iter().enumerate() {
             *scores.entry(item.chunk_id).or_insert(0.0) += 1.0 / (RRF_K + rank as f64);
-            meta.entry(item.chunk_id).or_insert_with(|| item.clone());
+            let hit = meta.entry(item.chunk_id).or_insert_with(|| item.clone());
+            hit.bm25 = hit.bm25.or(item.bm25);
+            hit.similarity = hit.similarity.or(item.similarity);
         }
     }
     (scores, meta)
@@ -301,6 +357,26 @@ fn dot_product(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b.iter()).map(|(&x, &y)| x * y).sum()
 }
 
+fn retain_relevant<Key>(hits: &mut Vec<(Key, f32)>, meta: &embeddings::EmbedderMeta, query: &str) {
+    let floor = if meta.kind == "builtin" {
+        (4.0 / (meta.dim as f32).sqrt()).clamp(0.15, 0.95)
+    } else if meta.name.starts_with("BAAI/bge-") {
+        let mut floor = 0.65_f32;
+        if query.split_whitespace().count() == 1 {
+            let best = hits
+                .iter()
+                .map(|hit| hit.1)
+                .filter(|score| score.is_finite())
+                .fold(0.0, f32::max);
+            floor = floor.max(best - 0.03);
+        }
+        floor
+    } else {
+        0.30
+    };
+    hits.retain(|(_, similarity)| similarity.is_finite() && *similarity >= floor);
+}
+
 impl SearchService {
     pub fn new(
         cfg: Config,
@@ -336,8 +412,11 @@ impl SearchService {
         params.extend(vparams.into_iter().map(rusqlite::types::Value::Text));
 
         if let Some(repo) = scope.repo.as_deref().filter(|s| !s.is_empty()) {
-            clauses.push(format!("{prefix}repository = ?"));
-            params.push(rusqlite::types::Value::Text(repo.to_string()));
+            clauses.push(repository_filter(
+                &format!("{prefix}repository"),
+                repo,
+                &mut params,
+            ));
         }
         if let Some(src) = scope.source.as_deref().filter(|s| !s.is_empty()) {
             clauses.push(format!("{prefix}source = ?"));
@@ -508,6 +587,8 @@ impl SearchService {
                 chunk_id: row.get(0)?,
                 session_id: sid,
                 snippet: row.get(2)?,
+                bm25: row.get(3)?,
+                similarity: None,
             });
             if results.len() >= limit {
                 break;
@@ -627,19 +708,28 @@ impl SearchService {
                 .collect()
         };
 
+        retain_relevant(&mut scored, self.embeddings.embedder().meta(), query);
         let k = limit.min(scored.len());
+        let compare = |left: &(usize, f32), right: &(usize, f32)| {
+            right
+                .1
+                .total_cmp(&left.1)
+                .then_with(|| guard.ids[left.0].cmp(&guard.ids[right.0]))
+        };
         if k < scored.len() {
-            scored.select_nth_unstable_by(k - 1, |a, b| b.1.total_cmp(&a.1));
+            scored.select_nth_unstable_by(k - 1, compare);
             scored.truncate(k);
         }
-        scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+        scored.sort_by(compare);
 
         Ok(scored
             .into_iter()
-            .map(|(idx, _)| ChunkHit {
+            .map(|(idx, similarity)| ChunkHit {
                 chunk_id: guard.ids[idx],
                 session_id: guard.sessions[idx].clone(),
                 snippet: None,
+                bm25: None,
+                similarity: Some(similarity),
             })
             .collect())
     }
@@ -652,12 +742,12 @@ impl SearchService {
         scope: &SessionScope,
     ) -> Result<(Vec<String>, bool)> {
         let exact_phrase = has_quoted_phrase(query);
-        let kw_ranked: Vec<String> = if exact_phrase || mode == "hybrid" {
-            self.keyword_session_ranking(query, scope)?
+        let kw_ranked: Vec<String> = if exact_phrase || matches!(mode, "hybrid" | "keyword") {
+            self.keyword_session_ranking(&lexical_input(query, mode), scope)?
         } else {
             Vec::new()
         };
-        let sem_ranked: Vec<String> = if !exact_phrase {
+        let sem_ranked: Vec<String> = if !exact_phrase && matches!(mode, "hybrid" | "semantic") {
             let allowed = self.scoped_session_ids(scope)?;
             self.semantic_session_ranking(query, &allowed)?
         } else {
@@ -671,7 +761,7 @@ impl SearchService {
             }
         }
         let mut ordered: Vec<(String, f64)> = scores.into_iter().collect();
-        ordered.sort_by(|a, b| b.1.total_cmp(&a.1));
+        ordered.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         let truncated = ordered.len() > limit;
         let ids = ordered.into_iter().take(limit).map(|(id, _)| id).collect();
         Ok((ids, truncated))
@@ -737,16 +827,15 @@ impl SearchService {
                 for &idx in idxs {
                     let row = &matrix[idx * dim..(idx + 1) * dim];
                     let sim = dot_product(row, qvec);
-                    if sim > max_sim {
+                    if sim.is_finite() && sim > max_sim {
                         max_sim = sim;
                     }
                 }
-                if max_sim > f32::NEG_INFINITY {
-                    best.push((sid.clone(), max_sim));
-                }
+                best.push((sid.clone(), max_sim));
             }
         }
-        best.sort_by(|a, b| b.1.total_cmp(&a.1));
+        retain_relevant(&mut best, self.embeddings.embedder().meta(), query);
+        best.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         Ok(best.into_iter().map(|(sid, _)| sid).collect())
     }
 
@@ -892,7 +981,7 @@ impl SearchService {
         let exact_phrase = has_quoted_phrase(q);
         let kw = if exact_phrase || matches!(mode, "hybrid" | "keyword") {
             self.keyword_search(
-                q,
+                &lexical_input(q, mode),
                 if exact_phrase { limit } else { limit * 6 },
                 scope,
                 false,
@@ -965,6 +1054,9 @@ impl SearchService {
             let norm_score = ((score / max_score) * 10_000.0).round() / 10_000.0;
             if let Some(obj) = s_val.as_object_mut() {
                 obj.insert("score".into(), json!(norm_score));
+                obj.insert("score_kind".into(), json!("relative_rank"));
+                obj.insert("keyword_bm25".into(), json!(meta[&cid].bm25));
+                obj.insert("semantic_similarity".into(), json!(meta[&cid].similarity));
                 obj.insert("snippet".into(), Value::String(snippet));
                 obj.insert(
                     "match".into(),
@@ -997,8 +1089,9 @@ impl SearchService {
         }
         let candidate_limit = limit * 6;
         let exact_phrase = has_quoted_phrase(q);
+        let lexical = lexical_input(q, mode);
         let kw = if exact_phrase || matches!(mode, "hybrid" | "keyword") {
-            self.keyword_search(q, candidate_limit, scope, true, false)?
+            self.keyword_search(&lexical, candidate_limit, scope, true, false)?
         } else {
             Vec::new()
         };
@@ -1015,7 +1108,7 @@ impl SearchService {
             let mut recent_scope = scope.clone();
             recent_scope.only_ids = Some(recent_ids);
             let rkw = if exact_phrase || matches!(mode, "hybrid" | "keyword") {
-                self.keyword_search(q, candidate_limit, &recent_scope, true, false)?
+                self.keyword_search(&lexical, candidate_limit, &recent_scope, true, false)?
             } else {
                 Vec::new()
             };
@@ -1034,7 +1127,7 @@ impl SearchService {
                 .collect();
         }
 
-        let (fused, _) = fuse_lists(&[kw, sem, recent]);
+        let (fused, meta) = fuse_lists(&[kw, sem, recent]);
         if fused.is_empty() {
             return Ok(Vec::new());
         }
@@ -1105,7 +1198,7 @@ impl SearchService {
             return Ok(Vec::new());
         }
 
-        let max_score = picked[0].1.max(1e-9);
+        let max_score = picked.iter().map(|item| item.1).fold(1e-9, f64::max);
         let mut passages = Vec::with_capacity(picked.len());
         for (cid, score) in picked {
             let cm = &chunks[&cid];
@@ -1131,6 +1224,9 @@ impl SearchService {
                 "timestamp": ts,
                 "content": cm.get("content").cloned().unwrap_or(Value::String(String::new())),
                 "score": ((score / max_score) * 10_000.0).round() / 10_000.0,
+                "score_kind": "relative_rank",
+                "keyword_bm25": meta[&cid].bm25,
+                "semantic_similarity": meta[&cid].similarity,
                 "title": s.get("title").cloned().unwrap_or(Value::Null),
                 "summary": s.get("summary").cloned().unwrap_or(Value::Null),
                 "source": s.get("source").cloned().unwrap_or(Value::Null),
@@ -1717,5 +1813,44 @@ impl SearchService {
             }));
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hybrid_filler_words_are_not_independent_matches() {
+        assert_eq!(
+            lexical_input("How, to refresh an expired login?", "hybrid"),
+            "refresh expired login"
+        );
+        assert_eq!(lexical_input("show me IT US", "hybrid"), "it us");
+        for query in ["the", "\"how to\" refresh"] {
+            assert_eq!(lexical_input(query, "hybrid"), query);
+        }
+        assert_eq!(lexical_input("how to refresh", "keyword"), "how to refresh");
+    }
+
+    #[test]
+    fn bge_rejects_weak_neighbors_without_losing_paraphrases() {
+        let model = embeddings::EmbedderMeta {
+            name: "BAAI/bge-small-en-v1.5".into(),
+            dim: 384,
+            kind: "transformer",
+            backend: "fastembed",
+        };
+        let mut absent = vec![(1, 0.638), (2, f32::NAN), (3, f32::INFINITY)];
+        retain_relevant(&mut absent, &model, "zymovoltquadrant");
+        assert!(absent.is_empty());
+
+        let mut identifier = vec![(1, 0.784), (2, 0.746), (3, 0.588)];
+        retain_relevant(&mut identifier, &model, "clockskewguard");
+        assert_eq!(identifier, [(1, 0.784)]);
+
+        let mut question = vec![(1, 0.687), (2, 0.638)];
+        retain_relevant(&mut question, &model, "how to refresh an expired login");
+        assert_eq!(question, [(1, 0.687)]);
     }
 }

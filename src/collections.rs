@@ -265,9 +265,24 @@ impl CollectionsService {
     }
 
     fn resolve_row(&self, row: &Value) -> Result<Resolution> {
-        let cid = row.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        let parsed = parse_rule_value(row.get("rule"));
-        let (includes, excludes) = self.manual_members(cid)?;
+        self.resolve_membership(
+            row.get("id").and_then(Value::as_str),
+            parse_rule_value(row.get("rule")),
+            None,
+        )
+    }
+
+    pub(crate) fn resolve_membership(
+        &self,
+        cid: Option<&str>,
+        parsed: ParsedRule,
+        pending_session: Option<String>,
+    ) -> Result<Resolution> {
+        let (mut includes, excludes) = cid
+            .map(|id| self.manual_members(id))
+            .transpose()?
+            .unwrap_or_default();
+        includes.extend(pending_session);
         let (mut ids, policy) = match &parsed.rule {
             Some(r) => self.rule_resolution(r)?,
             None => (

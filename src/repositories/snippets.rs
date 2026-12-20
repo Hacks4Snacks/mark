@@ -104,8 +104,11 @@ fn snippet_where(
         )));
     }
     if let Some(r) = repo.filter(|s| !s.is_empty()) {
-        where_parts.push("s.repository = ?".into());
-        params_vec.push(rusqlite::types::Value::Text(r.to_string()));
+        where_parts.push(crate::search::repository_filter(
+            "s.repository",
+            r,
+            &mut params_vec,
+        ));
     }
     let ts_expr = "julianday(COALESCE(s.updated_at, s.created_at))";
     if let Some(df) = date_from.filter(|s| !s.is_empty()) {
@@ -196,14 +199,24 @@ pub fn list_snippets(
         .map(|v| v as &dyn rusqlite::ToSql)
         .collect();
     let mut stmt = conn.prepare(&format!(
-        "SELECT cb.id, cb.session_id, cb.turn_index, cb.language, cb.content, \
+        "SELECT cb.id, cb.session_id, cb.turn_index, cb.language, cb.content, cb.command_status, \
          s.title AS session_title, s.source, s.repository, s.updated_at, s.created_at \
          {scope} ORDER BY julianday(COALESCE(s.updated_at, s.created_at)) DESC, cb.id DESC \
          LIMIT ? OFFSET ?"
     ))?;
     let snippets: Vec<Value> = stmt
-        .query_map(page_refs.as_slice(), |r| {
-            Ok(Value::Object(row_to_json_map(r)?))
+        .query_map(page_refs.as_slice(), |row| {
+            let mut snippet = row_to_json_map(row)?;
+            if snippet["command_status"].is_null()
+                && snippet["language"].as_str().is_some_and(|lang| {
+                    SHELL_LANGS
+                        .iter()
+                        .any(|shell| lang.eq_ignore_ascii_case(shell))
+                })
+            {
+                snippet.insert("command_status".into(), json!("suggested"));
+            }
+            Ok(Value::Object(snippet))
         })?
         .filter_map(Result::ok)
         .collect();

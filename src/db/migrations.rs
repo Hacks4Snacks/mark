@@ -7,8 +7,7 @@ use sha2::{Digest, Sha256};
 use crate::config::Config;
 use crate::db::schema::CURATED_SOLUTIONS_SCHEMA;
 
-/// Matches Python `mark/db/migrations.py` `CURRENT_VERSION` (`len(MIGRATIONS)`).
-pub const CURRENT_VERSION: i64 = 13;
+pub const CURRENT_VERSION: i64 = 14;
 
 fn table_names(conn: &Connection) -> Result<HashSet<String>> {
     let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type='table'")?;
@@ -48,6 +47,12 @@ pub fn apply_all(conn: &Connection, cfg: &Config) -> Result<()> {
         if !cols.contains("thinking") {
             conn.execute("ALTER TABLE turns ADD COLUMN thinking TEXT", [])?;
         }
+    }
+
+    if tables.contains("code_blocks")
+        && !column_names(conn, "code_blocks")?.contains("command_status")
+    {
+        conn.execute("ALTER TABLE code_blocks ADD COLUMN command_status TEXT", [])?;
     }
 
     if tables.contains("sessions") {

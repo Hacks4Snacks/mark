@@ -19,6 +19,7 @@ static BAD_CHARS_RE: LazyLock<Regex> =
 pub struct CodeBlockInput {
     pub language: Option<String>,
     pub content: String,
+    pub command_status: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -385,7 +386,7 @@ pub fn write_session_tx(conn: &Connection, cfg: &Config, session: &SessionInput)
             "INSERT OR IGNORE INTO session_refs(session_id, ref_type, ref_value, turn_index) VALUES (?,?,?,?)",
         )?;
         let mut cb_stmt = conn.prepare_cached(
-            "INSERT INTO code_blocks(session_id, turn_index, language, content) VALUES (?,?,?,?)",
+            "INSERT INTO code_blocks(session_id, turn_index, language, content, command_status) VALUES (?,?,?,?,?)",
         )?;
 
         for t in &session.turns {
@@ -415,7 +416,13 @@ pub fn write_session_tx(conn: &Connection, cfg: &Config, session: &SessionInput)
                 ref_stmt.execute(params![sid, "url", u, t.turn_index])?;
             }
             for cb in &t.code_blocks {
-                cb_stmt.execute(params![sid, t.turn_index, cb.language, cb.content])?;
+                cb_stmt.execute(params![
+                    sid,
+                    t.turn_index,
+                    cb.language,
+                    cb.content,
+                    cb.command_status
+                ])?;
             }
             if !um.trim().is_empty() {
                 for p in window_chunks(

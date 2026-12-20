@@ -13,7 +13,7 @@ The dashboard rolls up totals and breaks them down several ways:
 - **Totals** — sessions, estimated USD cost, premium requests, input/output
   tokens, total duration, and AIU (AI units).
 - **By day** — a timeline of sessions, cost, and premium requests.
-- **By model** — which models cost you the most (top 12).
+- **By model** — totals grouped by the session's display model (top 12).
 - **By repository** — where the spend landed (top 12).
 - **By source** — VS Code vs Copilot CLI vs agents vs your notes.
 
@@ -24,9 +24,16 @@ actually care about. See [Managing your archive](managing-your-archive.md#hide-a
 
 ### Real metrics (Copilot CLI)
 
-Every Copilot CLI session is enriched from its per-session `events.jsonl` with
-**real** metrics — model name, wall-clock duration, input/output/cache token
-counts, premium requests, and AIU. These are exact, not estimated.
+Mark reads model names, duration, token counts, premium requests and AIU from
+`events.jsonl` when available. For sessions that switch models, Mark prices
+each model's reported input, output, cache reads and cache writes separately,
+then sums the costs and rounds once. A later shutdown event can update the
+estimate even if no new messages arrived.
+
+For example, 100,000 uncached input tokens on GPT-6 Luna cost $0.01 and the
+same number on GPT-6.3 Astra cost $0.80 at the reviewed rates. The total is
+**$0.81** whichever model was selected last. The dashboard still groups that
+session under one display model; it does not split it into separate usage rows.
 
 ### Estimated metrics (VS Code & others)
 
@@ -38,7 +45,9 @@ per token) and duration from the first/last turn timestamps. These sessions are
 ## How cost is computed
 
 Mark prices token counts against a built-in **public list-price table** (USD per
-1M tokens), matched by the most specific model-name substring. The table was
+1M tokens). The longest matching model name or alias wins, ignoring case and
+treating `.`, `_` and `-` alike. For example, `gpt-5.6` maps to GPT-5.6 Sol,
+while `gpt-5.6-luna` keeps its own rate. The table was
 last verified on **December 20, 2026** against the official
 [OpenAI](https://developers.openai.com/api/docs/pricing),
 [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing),
@@ -141,8 +150,9 @@ workflow.
 
 ## Customising prices
 
-The built-in table covers common Claude, GPT, Gemini, and Grok tiers. To override
-it entirely, point `MARK_PRICING_FILE` at a JSON file:
+The built-in table covers common Claude, GPT, Gemini, and Grok tiers. A valid
+`MARK_PRICING_FILE` replaces the whole table, including built-in aliases. Add
+keys for any aliases you want to price separately:
 
 ```json
 {
@@ -185,13 +195,12 @@ reprice unchanged **watched-source** sessions from their original metrics:
 curl -X POST 'http://127.0.0.1:8765/api/reindex?rebuild=true'
 ```
 
-The regular re-scan remains incremental and intentionally skips unchanged
-sessions. One-shot ChatGPT, Grok, and similar imports are not retained as source
-files by Mark, so unchanged imported sessions cannot currently be repriced.
-Installing this catalog does not rewrite stored costs or rebuild the archive.
-An explicit rebuild uses the **current catalog**, not historical effective-date
-selection. Provider aliases that now redirect to a different model may therefore
-give a different estimate for older usage.
+Regular re-scans skip unchanged sessions, except for a [one-time watched-source
+refresh](sources.md#how-syncing-works) on this archive upgrade. One-shot ChatGPT,
+Grok and similar imports are not retained as source files by Mark, so unchanged
+imported sessions cannot currently be repriced. A refresh or rebuild uses the
+**current catalog**, not historical effective dates. Provider aliases that now
+redirect to a different model may give a different estimate for older usage.
 
 ## Per-session cost
 

@@ -261,6 +261,7 @@ struct ExtractedResponse {
     text: String,
     thinking: String,
     tools: Vec<String>,
+    commands: Vec<crate::persist::CodeBlockInput>,
     files: Vec<String>,
     urls: Vec<String>,
 }
@@ -271,6 +272,7 @@ fn extract_response(parts: Option<&Value>) -> ExtractedResponse {
             text: String::new(),
             thinking: String::new(),
             tools: Vec::new(),
+            commands: Vec::new(),
             files: Vec::new(),
             urls: Vec::new(),
         };
@@ -279,6 +281,7 @@ fn extract_response(parts: Option<&Value>) -> ExtractedResponse {
     let mut text_segments: Vec<String> = Vec::new();
     let mut think_segments: Vec<String> = Vec::new();
     let mut tools: Vec<String> = Vec::new();
+    let mut commands = Vec::new();
     let mut files: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -348,6 +351,12 @@ fn extract_response(parts: Option<&Value>) -> ExtractedResponse {
                 .and_then(|v| v.as_str())
             {
                 tools.push(t.to_string());
+                if let Some(data) = obj.get("toolSpecificData")
+                    && let Some(command) =
+                        super::tool_command(t, data, super::tool_result_success(data))
+                {
+                    commands.push(command);
+                }
             }
             files.extend(tool_message_paths(obj));
             let is_complete = obj
@@ -377,6 +386,7 @@ fn extract_response(parts: Option<&Value>) -> ExtractedResponse {
         text,
         thinking: think_segments.join("\n\n").trim().to_string(),
         tools,
+        commands,
         files,
         urls,
     }
@@ -415,7 +425,8 @@ fn parse_turn(req: &Map<String, Value>, index: i64) -> TurnInput {
     };
     let resp = extract_response(req.get("response"));
     let (cr_files, cr_urls) = content_references(req);
-    let code_blocks = extract_code_blocks(&resp.text);
+    let mut code_blocks = extract_code_blocks(&resp.text);
+    code_blocks.extend(resp.commands);
     let mut files = resp.files;
     files.extend(cr_files);
     let mut urls = resp.urls;
@@ -691,7 +702,7 @@ pub fn parse_session(
         source_adapter: Some("vscode".into()),
         title,
         workspace_id,
-        repository: repo.and_then(|r| r.name.clone()),
+        repository: repo.and_then(|info| super::repo_from_cwd(None, info.path.as_deref())),
         repo_path: repo.and_then(|r| r.path.clone()),
         requester: data
             .get("requesterUsername")

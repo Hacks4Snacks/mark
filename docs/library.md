@@ -10,9 +10,9 @@ Library view used in the current browser session.
 
 ## What's in it
 
-During ingest, Mark pulls every fenced code block out of your conversations and
-stores it with its language and a link back to the source session. The library
-lets you browse and filter them all in one place.
+During ingest, Mark extracts fenced code blocks and recognized shell tool
+calls. It stores the language and a link back to the source turn. The library
+lets you browse and filter both in one place.
 
 Each snippet card shows:
 
@@ -29,7 +29,7 @@ Each snippet card shows:
   (e.g. find every block mentioning `kubectl` or `JWT`). `%`, `_`, and backslashes
   are literal characters, not query wildcards. This is not semantic or FTS search.
 - **Filter by language** — an exact language selection with snippet counts.
-- **Commands only** — a toggle that narrows to runnable shell snippets:
+- **Commands only** — a toggle that narrows to shell tool calls and blocks tagged
   `bash`, `sh`, `shell`, `zsh`, `console`, `powershell`, `ps1`, and similar.
   It temporarily overrides and disables the language selection; turning it off
   restores that language filter. Commands are never executed by Mark.
@@ -48,8 +48,18 @@ current filters. Hidden sessions and disabled adapters are excluded from results
 totals, and dropdowns. A selected repository/language that disappears is retained
 as **not currently available** so refreshing cannot silently broaden your query.
 
-The **Commands only** view is the quickest way to recover *"that one CLI
-incantation I ran three weeks ago."*
+### Command outcomes
+
+- **Suggested**: a shell code block in the transcript, not proof it ran.
+- **Succeeded** or **Failed**: the recorded tool result or exit code explicitly
+  reports the outcome.
+- **Outcome unknown**: a tool call was recorded, but the result is missing,
+  ambiguous or contradictory.
+
+Mark reads structured calls when available in Copilot CLI, VS Code, Claude Code,
+Cline-family and Cursor histories. A suggestion and a later call can both appear.
+Open the source title to check the original turn. A successful command does
+not verify the fix or mean it is safe to run again.
 
 ## Browsing all results
 
@@ -93,9 +103,8 @@ If a requested page has disappeared, the UI moves to the last available page.
   browsable-snippet and visibility rules, alphabetically ordered. Sessions without
   a repository are included by All repositories but have no dropdown entry.
 
-Existing snippet fields and the Python `snippets()` list interface remain
-compatible. The paged repository interface is `list_snippets()`. No migration,
-reindex, or additional dependency is required.
+`command_status` is `suggested`, `succeeded`, `failed`, `unknown`, or `null`
+for other snippets. Existing archives [upgrade automatically](sources.md#how-syncing-works).
 
 ## Curated solutions
 

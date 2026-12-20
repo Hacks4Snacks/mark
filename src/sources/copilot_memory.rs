@@ -169,7 +169,7 @@ fn parse_memory_file(
         source_adapter: Some("copilot_memory".into()),
         title,
         workspace_id: ws_id,
-        repository: repo_name,
+        repository: super::repo_from_cwd(repo_name.as_deref(), repo_path.as_deref()),
         repo_path,
         requester: None,
         responder: Some("GitHub Copilot".into()),

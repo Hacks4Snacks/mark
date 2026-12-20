@@ -16,15 +16,22 @@ match the rule flow into the collection automatically. You never have to re-add
 them. Rules with multiple topics require every selected topic, matching the
 search sidebar's **match all** behavior.
 
-Filter-only and keyword rules include **every** matching conversation. Semantic
-and hybrid rules are relevance-ranked and use Mark's server-owned top-500 cap;
-the collection shows this policy explicitly instead of silently truncating its
-membership. Manual pins and exclusions still override either policy.
+Filter-only, keyword and quoted-phrase rules include **every** match. Unquoted
+semantic and hybrid rules apply the same [relevance checks](searching.md#search-modes)
+as search, then keep up to **2,000** ranked sessions by default. Set
+`MARK_COLLECTION_RANKED_LIMIT` to change that limit. It is a ceiling, not a
+target: a rule can match one session or none.
 
 On top of the rule you keep two manual overrides that **stick across re-syncs**:
 
 - **Pin** a session the rule missed → it stays in, always.
 - **Exclude** a session the rule caught → it stays out, always.
+
+While you edit the rule, the preview shows the visible count and up to three
+sample members without saving. **Capped** means additional ranked matches were
+omitted. Pins and exclusions apply after the cap, so a pin can take the count
+above the limit. Hidden sessions and disabled sources stay out. The saved
+member list, overview totals and scoped Ask all use that same membership.
 
 A collection can be:
 

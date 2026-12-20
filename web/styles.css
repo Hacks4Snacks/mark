@@ -1064,6 +1064,8 @@ select { width: 100%; background: var(--surface-2); border: 1px solid var(--bord
 .coll-rule-editor input:focus, .coll-rule-editor select:focus { outline: none; border-color: var(--accent); }
 .coll-mode-toggle { align-self: flex-start; }
 .coll-rule-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: var(--muted); }
+.coll-rule-summary ul { margin: 0; padding: 0; width: 100%; min-width: 0; list-style: none; }
+.coll-rule-summary li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.6; }
 
 /* add-to-collection popover menu */
 .coll-menu {

@@ -15,6 +15,7 @@ use crate::persist;
 use crate::sources::{self, IngestCounts, ProgressCb};
 
 const EMBED_ERROR_KEY: &str = "embed_error";
+const WATCHED_IMPORT_VERSION: &str = "2";
 
 #[derive(Debug, Clone)]
 pub struct FingerprintSnapshot {
@@ -419,6 +420,7 @@ impl IngestService {
             for source in sources::watched_sources() {
                 let key = source.key();
                 let fp_key = format!("srcfp:{key}");
+                let version_key = format!("import_version:{key}");
                 let scfg = self
                     .cfg
                     .resolve_source_config(source.default_config(&self.cfg));
@@ -453,7 +455,10 @@ impl IngestService {
                     .and_then(|h| h.get("status"))
                     .and_then(|v| v.as_str());
 
+                let refresh_format =
+                    get_meta_conn(&conn, &version_key)?.as_deref() != Some(WATCHED_IMPORT_VERSION);
                 if !rebuild
+                    && !refresh_format
                     && !fp.is_empty()
                     && src_fps.get(&fp_key).map(String::as_str) == Some(fp.as_str())
                     && prior_conf == Some(configuration.as_str())
@@ -473,8 +478,16 @@ impl IngestService {
                 }
 
                 let tx = conn.transaction()?;
-                match source.ingest(&tx, &existing, &self.cfg, &scfg, rebuild, progress) {
+                match source.ingest(
+                    &tx,
+                    &existing,
+                    &self.cfg,
+                    &scfg,
+                    rebuild || refresh_format,
+                    progress,
+                ) {
                     Ok(counts) => {
+                        set_meta_conn(&tx, &version_key, WATCHED_IMPORT_VERSION)?;
                         if !fp.is_empty() {
                             persist::record_file_signature(&tx, &fp_key, &fp)?;
                         }
