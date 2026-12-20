@@ -88,7 +88,7 @@ CARGO_MANIFEST := rust/Cargo.toml
 RUST_FEATURES  ?=
 
 .PHONY: rust-build
-rust-build: ## Build the Rust rewrite binaries (debug; pass RUST_FEATURES=semantic for ONNX)
+rust-build: ## Build the Rust rewrite binaries (debug; semantic ONNX included by default)
 	cargo build --manifest-path $(CARGO_MANIFEST) $(if $(RUST_FEATURES),--features $(RUST_FEATURES),)
 
 .PHONY: rust-release

@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS curated_solutions (
     created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
+CREATE INDEX IF NOT EXISTS idx_solutions_updated
+    ON curated_solutions(favorite DESC, updated_at DESC, id);
 "#;
 
 pub const SCHEMA: &str = r#"

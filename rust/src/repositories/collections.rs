@@ -252,13 +252,20 @@ pub fn member_aggregates(db: &Db, ids: &[String]) -> Result<Value> {
 
     let t = totals.as_object().unwrap();
     let cost = t.get("cost").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let premium = t.get("premium").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let premium_rounded = (premium * 100.0).round() / 100.0;
+    let premium_val = if (premium_rounded - premium_rounded.round()).abs() < 1e-6 {
+        json!(premium_rounded.round() as i64)
+    } else {
+        json!(premium_rounded)
+    };
     Ok(json!({
         "totals": {
             "sessions": t.get("sessions").and_then(|v| v.as_i64()).unwrap_or(0),
             "cost": (cost * 100.0).round() / 100.0,
-            "premium": t.get("premium").and_then(|v| v.as_i64()).unwrap_or(0),
-            "input_tokens": t.get("input_tokens").and_then(|v| v.as_i64()).unwrap_or(0),
-            "output_tokens": t.get("output_tokens").and_then(|v| v.as_i64()).unwrap_or(0),
+            "premium": premium_val,
+            "input_tokens": t.get("input_tokens").and_then(|v| v.as_f64()).unwrap_or(0.0) as i64,
+            "output_tokens": t.get("output_tokens").and_then(|v| v.as_f64()).unwrap_or(0.0) as i64,
             "duration": t.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0),
             "files": files,
         },

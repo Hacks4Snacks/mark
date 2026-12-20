@@ -136,7 +136,7 @@ async fn api_collection(
             .get_collection(&cid)?
             .ok_or_else(|| ApiError::not_found("collection not found"))?;
         let resolved = svc.resolution(&cid)?;
-        let members_limit = p.members_limit.clamp(1, 200);
+        let members_limit = p.members_limit.clamp(1, 1000);
         let member_sort = p
             .members_sort
             .filter(|s| matches!(s.as_str(), "recent" | "oldest" | "turns" | "title"))

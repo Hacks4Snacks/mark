@@ -174,7 +174,7 @@ pub fn list_snippets(
 ) -> Result<Value> {
     let (where_sql, params_vec) =
         snippet_where(cfg, q, language, commands, repo, date_from, date_to);
-    let lim = limit.clamp(1, 300);
+    let lim = limit.clamp(1, 1000);
     let scope =
         format!("FROM code_blocks cb JOIN sessions s ON s.id = cb.session_id WHERE {where_sql}");
 

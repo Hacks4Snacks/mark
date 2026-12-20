@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::config::{
-    COLLECTION_RANKED_LIMIT, Config, MAX_COLLECTION_FILTER_CHARS, MAX_COLLECTION_QUERY_CHARS,
-    MAX_COLLECTION_TAGS, MAX_TAG_CHARS,
+    Config, MAX_COLLECTION_FILTER_CHARS, MAX_COLLECTION_QUERY_CHARS, MAX_COLLECTION_TAGS,
+    MAX_TAG_CHARS,
 };
 use crate::db::Db;
 use crate::render::html_escape;
@@ -239,14 +239,13 @@ impl CollectionsService {
                 json!({"kind": "complete", "cap": Value::Null, "truncated": false}),
             ));
         }
-        let (ids, truncated) =
-            self.search
-                .ranked_session_ids(q, &rule.mode, COLLECTION_RANKED_LIMIT, &scope)?;
+        let cap = self.cfg.collection_ranked_limit;
+        let (ids, truncated) = self.search.ranked_session_ids(q, &rule.mode, cap, &scope)?;
         Ok((
             ids.into_iter().collect(),
             json!({
                 "kind": "ranked",
-                "cap": COLLECTION_RANKED_LIMIT,
+                "cap": cap,
                 "truncated": truncated,
             }),
         ))

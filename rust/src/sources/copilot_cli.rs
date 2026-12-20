@@ -152,7 +152,7 @@ fn read_session_metrics(
     let mut outp = 0i64;
     let mut cread = 0i64;
     let mut cwrite = 0i64;
-    let mut premium: Option<i64> = None;
+    let mut premium: Option<f64> = None;
     let mut aiu: Option<f64> = None;
     let mut model = start_model;
 
@@ -189,7 +189,7 @@ fn read_session_metrics(
         {
             model = Some(cm.to_string());
         }
-        premium = sd.get("totalPremiumRequests").and_then(|v| v.as_i64());
+        premium = sd.get("totalPremiumRequests").and_then(|v| v.as_f64());
         aiu = sd
             .get("totalNanoAiu")
             .and_then(|v| v.as_f64())

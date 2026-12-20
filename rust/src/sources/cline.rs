@@ -76,7 +76,7 @@ fn block_text(block: &Value) -> String {
             if collapsed.is_empty() {
                 String::new()
             } else {
-                let prefix: String = collapsed.chars().take(100).collect();
+                let prefix: String = collapsed.chars().take(240).collect();
                 format!("  ⮑ {prefix}\n")
             }
         }

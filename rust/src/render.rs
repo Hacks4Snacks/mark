@@ -10,8 +10,11 @@ use syntect::html::{ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_s
 use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
-const MAX_HIGHLIGHT_CHARS: usize = 4000;
-const RENDER_CACHE_CAP: usize = 1024;
+use crate::config::DEFAULT_MAX_HIGHLIGHT_CHARS;
+
+const RENDER_CACHE_MAX_ENTRIES: usize = 4_096;
+const RENDER_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+const RENDER_CACHE_MAX_ITEM_BYTES: usize = 4 * 1024 * 1024;
 const CLASS_STYLE: ClassStyle = ClassStyle::SpacedPrefixed { prefix: "hl-" };
 
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
@@ -20,13 +23,15 @@ static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 struct RenderCache {
     map: HashMap<[u8; 32], String>,
     order: VecDeque<[u8; 32]>,
+    total_bytes: usize,
 }
 
 impl RenderCache {
     fn new() -> Self {
         Self {
-            map: HashMap::with_capacity(RENDER_CACHE_CAP),
-            order: VecDeque::with_capacity(RENDER_CACHE_CAP),
+            map: HashMap::with_capacity(256),
+            order: VecDeque::with_capacity(256),
+            total_bytes: 0,
         }
     }
 
@@ -35,14 +40,19 @@ impl RenderCache {
     }
 
     fn insert(&mut self, key: [u8; 32], html: String) {
-        if self.map.contains_key(&key) {
+        let item_bytes = html.len();
+        if item_bytes > RENDER_CACHE_MAX_ITEM_BYTES || self.map.contains_key(&key) {
             return;
         }
-        if self.map.len() >= RENDER_CACHE_CAP
+        while (self.map.len() >= RENDER_CACHE_MAX_ENTRIES
+            || self.total_bytes + item_bytes > RENDER_CACHE_MAX_BYTES)
             && let Some(old) = self.order.pop_front()
         {
-            self.map.remove(&old);
+            if let Some(removed) = self.map.remove(&old) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.len());
+            }
         }
+        self.total_bytes += item_bytes;
         self.order.push_back(key);
         self.map.insert(key, html);
     }
@@ -66,7 +76,10 @@ pub fn html_escape(s: &str) -> String {
     out
 }
 
-struct MarkHighlighter;
+struct MarkHighlighter {
+    /// Max byte length of a code block to syntax-highlight (`0` = unlimited).
+    max_highlight_chars: usize,
+}
 
 impl SyntaxHighlighterAdapter for MarkHighlighter {
     fn write_highlighted(
@@ -75,7 +88,7 @@ impl SyntaxHighlighterAdapter for MarkHighlighter {
         lang: Option<&str>,
         code: &str,
     ) -> std::io::Result<()> {
-        if code.len() > MAX_HIGHLIGHT_CHARS {
+        if self.max_highlight_chars > 0 && code.len() > self.max_highlight_chars {
             output.write_all(html_escape(code).as_bytes())?;
             return Ok(());
         }
@@ -139,10 +152,17 @@ impl SyntaxHighlighterAdapter for MarkHighlighter {
 }
 
 pub fn render_markdown(text: &str) -> String {
+    render_markdown_with_limit(text, DEFAULT_MAX_HIGHLIGHT_CHARS)
+}
+
+pub fn render_markdown_with_limit(text: &str, max_highlight_chars: usize) -> String {
     if text.is_empty() {
         return String::new();
     }
-    let key: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+    let mut hasher = Sha256::new();
+    hasher.update((max_highlight_chars as u64).to_le_bytes());
+    hasher.update(text.as_bytes());
+    let key: [u8; 32] = hasher.finalize().into();
     if let Ok(cache) = RENDER_CACHE.lock()
         && let Some(hit) = cache.get(&key)
     {
@@ -156,7 +176,9 @@ pub fn render_markdown(text: &str) -> String {
     options.render.unsafe_ = false;
     options.render.escape = false;
 
-    let adapter = MarkHighlighter;
+    let adapter = MarkHighlighter {
+        max_highlight_chars,
+    };
     let mut plugins = Plugins::default();
     plugins.render.codefence_syntax_highlighter = Some(&adapter);
 
@@ -237,5 +259,19 @@ mod tests {
         assert!(html.contains("<div class=\"hl\"><pre>"));
         assert!(html.contains("</code></pre></div>"));
         assert!(pygments_css().contains(r#"[data-theme="dark"] .hl"#));
+    }
+
+    #[test]
+    fn highlights_large_code_blocks_and_respects_zero_unlimited() {
+        let big_code = "fn hello() -> usize { 42 }\n".repeat(300); // ~8,100 bytes (> legacy 4KB cap)
+        let md = format!("```rust\n{big_code}```\n");
+        let default_html = render_markdown(&md);
+        assert!(default_html.contains("hl-"));
+
+        let capped_html = render_markdown_with_limit(&md, 100);
+        assert!(!capped_html.contains("class=\"hl-"));
+
+        let unlimited_html = render_markdown_with_limit(&md, 0);
+        assert!(unlimited_html.contains("hl-"));
     }
 }

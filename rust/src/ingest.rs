@@ -91,7 +91,9 @@ impl IngestService {
         let target = embeddings::target_fingerprint(&conn)?;
         let model_name = get_meta_conn(&conn, "embed_model")?.unwrap_or_default();
         let pending_flag = get_meta_conn(&conn, "embed_pending")?;
-        let error = get_meta_conn(&conn, EMBED_ERROR_KEY)?.filter(|s| !s.is_empty());
+        let error = get_meta_conn(&conn, EMBED_ERROR_KEY)?
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.embeddings.init_error().map(String::from));
         let has_chunks = conn
             .query_row("SELECT 1 FROM chunks LIMIT 1", [], |r| r.get::<_, i64>(0))
             .optional()?

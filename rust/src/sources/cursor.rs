@@ -165,7 +165,7 @@ fn assistant_segment(bubble: &Map<String, Value>) -> (String, String, Vec<String
         };
         let collapsed = rtext.split_whitespace().collect::<Vec<_>>().join(" ");
         if !collapsed.is_empty() {
-            let prefix: String = collapsed.chars().take(100).collect();
+            let prefix: String = collapsed.chars().take(240).collect();
             trace.push_str(&format!("\n\n  ⮑ {prefix}"));
         }
         if text.is_empty() {
@@ -329,7 +329,11 @@ fn cursor_metrics(
         model,
         input_tokens: Some(sum_in),
         output_tokens: Some(sum_out),
-        premium_requests: if requests > 0 { Some(requests) } else { None },
+        premium_requests: if requests > 0 {
+            Some(requests as f64)
+        } else {
+            None
+        },
         aiu: None,
         est_cost_usd: Some(cost),
         tokens_estimated: 0,

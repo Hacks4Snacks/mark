@@ -33,7 +33,12 @@ fn safe_filename(name: Option<&str>, fallback: &str) -> String {
     }
 }
 
-fn render_turn(turn: &Value, allow_deferred: bool, inline_cap: usize) -> Value {
+fn render_turn(
+    turn: &Value,
+    allow_deferred: bool,
+    inline_cap: usize,
+    max_highlight_chars: usize,
+) -> Value {
     let um = turn
         .get("user_message")
         .and_then(|v| v.as_str())
@@ -80,33 +85,33 @@ fn render_turn(turn: &Value, allow_deferred: bool, inline_cap: usize) -> Value {
     out.insert("deferred".into(), Value::Bool(false));
     out.insert(
         "user_html".into(),
-        Value::String(render::render_markdown(um)),
+        Value::String(render::render_markdown_with_limit(um, max_highlight_chars)),
     );
     out.insert(
         "assistant_html".into(),
-        Value::String(render::render_markdown(ar)),
+        Value::String(render::render_markdown_with_limit(ar, max_highlight_chars)),
     );
     out.insert(
         "thinking_html".into(),
         Value::String(if th.is_empty() {
             String::new()
         } else {
-            render::render_markdown(th)
+            render::render_markdown_with_limit(th, max_highlight_chars)
         }),
     );
     Value::Object(out)
 }
 
-fn render_turn_page(turns: &[Value], inline_cap: usize) -> Vec<Value> {
+fn render_turn_page(turns: &[Value], inline_cap: usize, max_highlight_chars: usize) -> Vec<Value> {
     if turns.len() >= 4 {
         turns
             .par_iter()
-            .map(|t| render_turn(t, true, inline_cap))
+            .map(|t| render_turn(t, true, inline_cap, max_highlight_chars))
             .collect()
     } else {
         turns
             .iter()
-            .map(|t| render_turn(t, true, inline_cap))
+            .map(|t| render_turn(t, true, inline_cap, max_highlight_chars))
             .collect()
     }
 }
@@ -155,7 +160,7 @@ async fn api_session(
         let turns_limit = p
             .turns_limit
             .unwrap_or(st.cfg.detail_turn_page_size)
-            .clamp(1, 100);
+            .clamp(1, 500);
         let mut turns_offset = p.turns_offset.unwrap_or(0);
         let mut target_offset: Option<usize> = None;
         if let Some(ti) = p.turn_index {
@@ -184,7 +189,11 @@ async fn api_session(
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
-        let rendered = render_turn_page(&raw_turns, st.cfg.detail_inline_turn_chars);
+        let rendered = render_turn_page(
+            &raw_turns,
+            st.cfg.detail_inline_turn_chars,
+            st.cfg.max_highlight_chars,
+        );
         let has_more = turns_offset + rendered.len() < turns_total;
         obj.insert("turns".into(), Value::Array(rendered));
         obj.insert("turns_offset".into(), json!(turns_offset));
@@ -227,7 +236,10 @@ async fn api_session(
             {
                 doc.insert(
                     "html".into(),
-                    Value::String(render::render_markdown(&content)),
+                    Value::String(render::render_markdown_with_limit(
+                        &content,
+                        st.cfg.max_highlight_chars,
+                    )),
                 );
                 doc.insert("deferred".into(), Value::Bool(false));
             } else {
@@ -271,7 +283,7 @@ async fn api_session_turns(
         let limit = p
             .limit
             .unwrap_or(st.cfg.detail_turn_page_size)
-            .clamp(1, 100);
+            .clamp(1, 500);
         let turns = st.search.get_session_turns(
             &session_id,
             p.offset,
@@ -279,7 +291,11 @@ async fn api_session_turns(
             Some(st.cfg.detail_inline_turn_chars),
         )?;
         let total = sessions_repo::turn_count(&st.db, &session_id)?;
-        let rendered = render_turn_page(&turns, st.cfg.detail_inline_turn_chars);
+        let rendered = render_turn_page(
+            &turns,
+            st.cfg.detail_inline_turn_chars,
+            st.cfg.max_highlight_chars,
+        );
         let has_more = p.offset + rendered.len() < total;
         Ok(json!({
             "turns": rendered,
@@ -319,7 +335,12 @@ async fn api_session_turn(
             st.search.get_session_turn(&session_id, turn_index)?
         }
         .ok_or_else(|| ApiError::not_found("turn not found"))?;
-        Ok(render_turn(&turn, false, st.cfg.detail_inline_turn_chars))
+        Ok(render_turn(
+            &turn,
+            false,
+            st.cfg.detail_inline_turn_chars,
+            st.cfg.max_highlight_chars,
+        ))
     })
     .await
     .map_err(ApiError::internal)??;
@@ -344,7 +365,7 @@ async fn api_session_matches(
     if !sessions_repo::exists(&state.db, &session_id)? {
         return Err(ApiError::not_found("session not found"));
     }
-    let limit = p.limit.unwrap_or(100).clamp(1, 100);
+    let limit = p.limit.unwrap_or(100).clamp(1, 500);
     let q: String = p.q.chars().take(2000).collect();
     let res = state
         .search
@@ -363,7 +384,7 @@ async fn api_session_files(
     let limit = p
         .limit
         .unwrap_or(state.cfg.detail_file_limit)
-        .clamp(1, 1000);
+        .clamp(1, 5000);
     let items = state
         .search
         .get_session_files(&session_id, p.offset, limit)?;
@@ -389,7 +410,7 @@ async fn api_session_refs(
     let limit = p
         .limit
         .unwrap_or(state.cfg.detail_link_limit)
-        .clamp(1, 1000);
+        .clamp(1, 5000);
     let items = state
         .search
         .get_session_refs(&session_id, p.offset, limit)?;
@@ -415,7 +436,7 @@ async fn api_session_attachments(
     let limit = p
         .limit
         .unwrap_or(state.cfg.detail_attachment_limit)
-        .clamp(1, 1000);
+        .clamp(1, 5000);
     let items: Vec<Value> = state
         .search
         .get_session_attachments(&session_id, p.offset, limit)?
@@ -444,7 +465,9 @@ async fn api_document_content(
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| ApiError::not_found("document content unavailable"))?;
-    Ok(Json(json!({ "html": render::render_markdown(content) })))
+    Ok(Json(json!({
+        "html": render::render_markdown_with_limit(content, state.cfg.max_highlight_chars)
+    })))
 }
 
 async fn api_attachment_content(
@@ -469,10 +492,13 @@ async fn api_attachment_content(
         .unwrap_or("")
         .to_lowercase();
     let html = if name.ends_with(".md") || name.ends_with(".markdown") {
-        render::render_markdown(&content)
+        render::render_markdown_with_limit(&content, state.cfg.max_highlight_chars)
     } else {
         let lang = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
-        render::render_markdown(&format!("```{lang}\n{content}\n```"))
+        render::render_markdown_with_limit(
+            &format!("```{lang}\n{content}\n```"),
+            state.cfg.max_highlight_chars,
+        )
     };
     Ok(Json(json!({ "html": html })))
 }

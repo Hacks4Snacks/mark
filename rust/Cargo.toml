@@ -19,7 +19,7 @@ name = "mark-mcp"
 path = "src/bin/mark_mcp.rs"
 
 [features]
-default = []
+default = ["semantic"]
 # Enables local ONNX transformer embeddings + cross-encoder reranking via fastembed-rs.
 semantic = ["dep:fastembed"]
 

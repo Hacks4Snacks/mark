@@ -7,6 +7,9 @@ use sha2::{Digest, Sha256};
 use crate::config::Config;
 use crate::db::schema::CURATED_SOLUTIONS_SCHEMA;
 
+/// Matches Python `mark/db/migrations.py` `CURRENT_VERSION` (`len(MIGRATIONS)`).
+pub const CURRENT_VERSION: i64 = 13;
+
 fn table_names(conn: &Connection) -> Result<HashSet<String>> {
     let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type='table'")?;
     let rows = stmt
@@ -115,6 +118,9 @@ pub fn apply_all(conn: &Connection, cfg: &Config) -> Result<()> {
 
     if tables.contains("documents") {
         let cols = column_names(conn, "documents")?;
+        if !cols.contains("source_path") {
+            conn.execute("ALTER TABLE documents ADD COLUMN source_path TEXT", [])?;
+        }
         let mut added_provenance = false;
         for (name, sql_type) in [
             ("storage_kind", "TEXT"),
@@ -190,6 +196,16 @@ pub fn apply_all(conn: &Connection, cfg: &Config) -> Result<()> {
     }
 
     conn.execute_batch(CURATED_SOLUTIONS_SCHEMA)?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_solutions_updated \
+         ON curated_solutions(favorite DESC, updated_at DESC, id)",
+        [],
+    )?;
+
+    let user_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if user_version < CURRENT_VERSION {
+        conn.execute_batch(&format!("PRAGMA user_version = {CURRENT_VERSION};"))?;
+    }
 
     Ok(())
 }

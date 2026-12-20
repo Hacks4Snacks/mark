@@ -445,6 +445,7 @@ select { width: 100%; background: var(--surface-2); border: 1px solid var(--bord
 .turn-heading a:hover { color: var(--text); text-decoration: underline; }
 .turn-heading .btn { padding: 4px 7px; font-size: 11px; }
 .turn.evidence-target { content-visibility: visible; outline: 2px solid var(--accent); outline-offset: 8px; border-radius: var(--radius-sm); }
+.turn.evidence-target .hl { content-visibility: visible; }
 .turn, .turn mark[data-evidence] { scroll-margin-top: var(--evidence-scroll-top, 180px); }
 .md mark[data-evidence] { color: var(--text); background: color-mix(in srgb, var(--accent) 28%, var(--surface)); border-bottom: 2px solid var(--accent); }
 .turn-preview-note { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; padding: 10px; border: 1px dashed var(--border); border-radius: var(--radius-sm); color: var(--muted); font-size: 12px; }
@@ -547,6 +548,7 @@ select { width: 100%; background: var(--surface-2); border: 1px solid var(--bord
 .att-pre { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
 .md img { max-width: 100%; }
 .hl { background: var(--code-bg) !important; }
+.md .hl { content-visibility: auto; contain-intrinsic-size: auto 120px; }
 
 /* ---------- dialog & toast ---------- */
 .dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 0; width: min(560px, 92vw); box-shadow: var(--shadow-lg); }

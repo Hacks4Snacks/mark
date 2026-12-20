@@ -731,6 +731,16 @@ async fn legacy_python_sqlite_migrations_and_background_coordinator() {
                 heading TEXT,
                 content TEXT NOT NULL
             );
+            CREATE TABLE documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'note',
+                filename TEXT,
+                stored_path TEXT,
+                mime TEXT,
+                size_bytes INTEGER,
+                content TEXT
+            );
             CREATE TABLE embeddings (
                 chunk_id INTEGER PRIMARY KEY,
                 session_id TEXT NOT NULL,
@@ -743,8 +753,13 @@ async fn legacy_python_sqlite_migrations_and_background_coordinator() {
                 content, title, tags, chunk_id UNINDEXED, session_id UNINDEXED, source_type UNINDEXED, turn_index UNINDEXED,
                 tokenize = 'porter unicode61'
             );
-            INSERT INTO sessions (id, source, title, summary, repository, created_at, updated_at, turn_count)
-                VALUES ('legacy-1', 'vscode', 'Legacy migration test', 'Migrated seamlessly', 'mark', '2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z', 1);
+            PRAGMA user_version = 5;
+            INSERT INTO sessions (id, source, title, summary, repository, created_at, updated_at, turn_count, model, input_tokens, output_tokens, premium_requests, est_cost_usd)
+                VALUES ('legacy-1', 'vscode', 'Legacy migration test', 'Migrated seamlessly', 'mark', '2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z', 1, 'claude-haiku-4.5', 1000, 500, 0.33, 0.05);
+            INSERT INTO sessions (id, source, title, summary, repository, created_at, updated_at, turn_count, model, input_tokens, output_tokens, premium_requests, est_cost_usd)
+                VALUES ('legacy-2', 'cli', 'Legacy fractional premium', 'Fractional CLI premium requests', 'mark', '2026-01-01T00:02:00Z', '2026-01-01T00:03:00Z', 1, 'claude-sonnet-4.5', 2000, 800, 1.5, 0.12);
+            INSERT INTO documents (session_id, kind, filename, mime, size_bytes, content)
+                VALUES ('legacy-1', 'attachment', 'notes.md', 'text/markdown', 5, 'hello');
             INSERT INTO turns (session_id, turn_index, user_message, assistant_response, tools)
                 VALUES ('legacy-1', 0, 'Migrate old db', 'Schema upgraded cleanly', '[]');
             INSERT INTO tags (session_id, tag, score) VALUES ('legacy-1', 'sqlite', 1.0);
@@ -768,7 +783,34 @@ async fn legacy_python_sqlite_migrations_and_background_coordinator() {
             options: HashMap::new(),
         },
     );
+    cfg.source_overrides.insert(
+        "copilot_cli".into(),
+        SourceConfig {
+            key: "copilot_cli".into(),
+            enabled: true,
+            roots: Vec::new(),
+            label: Some("Copilot CLI".into()),
+            options: HashMap::new(),
+        },
+    );
     let state = AppState::new(cfg).unwrap();
+
+    // Verify migrations added documents.source_path and advanced user_version to 13.
+    {
+        let conn = state.db.conn().unwrap();
+        let ver: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, mark_rs::db::migrations::CURRENT_VERSION);
+        let att_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM documents WHERE source_path IS NULL AND storage_kind = 'inline'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(att_count, 1);
+    }
 
     // Start background coordinator gated behind HTTP readiness, trigger via GET /api/status,
     // wait for idle, and confirm legacy session was migrated + semantic index repaired.
@@ -786,6 +828,16 @@ async fn legacy_python_sqlite_migrations_and_background_coordinator() {
     assert_eq!(code, StatusCode::OK);
     assert_eq!(detail["source_adapter"], "vscode");
     assert_eq!(detail["hidden"], 0);
+
+    // Usage and stats endpoints handle fractional REAL premium_requests without error.
+    let (code, usage) = send_json(&app, "GET", "/api/usage", None).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(usage["totals"]["premium"], json!(1.83));
+    assert_eq!(usage["by_day"][0]["premium"], json!(1.83));
+
+    let (code, stats) = send_json(&app, "GET", "/api/stats", None).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(stats["premium_requests"], json!(1.83));
 
     let (code, sres) = send_json(
         &app,

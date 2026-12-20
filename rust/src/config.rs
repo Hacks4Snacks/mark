@@ -18,7 +18,8 @@ pub const MAX_COLLECTION_QUERY_CHARS: usize = 2_000;
 pub const MAX_COLLECTION_FILTER_CHARS: usize = 200;
 pub const MAX_COLLECTION_TAGS: usize = 20;
 pub const MAX_TAG_CHARS: usize = 40;
-pub const COLLECTION_RANKED_LIMIT: usize = 500;
+pub const COLLECTION_RANKED_LIMIT: usize = 2_000;
+pub const DEFAULT_MAX_HIGHLIGHT_CHARS: usize = 64_000;
 pub const MAX_SOLUTION_CONTENT_CHARS: usize = 100_000;
 pub const MAX_SOLUTION_TITLE_CHARS: usize = 160;
 pub const MAX_SOLUTION_NOTES_CHARS: usize = 10_000;
@@ -148,6 +149,8 @@ pub struct Config {
     pub detail_file_limit: usize,
     pub detail_link_limit: usize,
     pub detail_attachment_limit: usize,
+    pub max_highlight_chars: usize,
+    pub collection_ranked_limit: usize,
     pub max_extracted_text_chars: usize,
     pub max_pdf_pages: usize,
     /// Optional explicit per-source overrides (used primarily in tests to stay env-free).
@@ -337,7 +340,7 @@ impl Config {
             resume_command: env::var("MARK_RESUME_CMD")
                 .unwrap_or_else(|_| "copilot --resume {id}".into()),
             auto_sync: env_flag("MARK_AUTO_SYNC", true),
-            sync_interval: env_int("MARK_SYNC_INTERVAL", 20, Some(5), Some(86_400))? as u64,
+            sync_interval: env_int("MARK_SYNC_INTERVAL", 5, Some(1), Some(86_400))? as u64,
             sync_retry_base: env_float("MARK_SYNC_RETRY_BASE", 5.0, Some(0.1), Some(86_400.0))?,
             sync_retry_max: env_float("MARK_SYNC_RETRY_MAX", 300.0, Some(0.1), Some(604_800.0))?,
             embed_model: env::var("MARK_EMBED_MODEL")
@@ -349,32 +352,32 @@ impl Config {
                 Some(0),
                 Some(1024),
             )? as usize,
-            embed_batch_size: env_int("MARK_EMBED_BATCH_SIZE", 16, Some(1), Some(256))? as usize,
+            embed_batch_size: env_int("MARK_EMBED_BATCH_SIZE", 64, Some(1), Some(1_024))? as usize,
             max_chunk_chars: env_int("MARK_MAX_CHUNK_CHARS", 2000, Some(1), Some(10_000_000))?
                 as usize,
             max_embed_chunks_per_session: env_int(
                 "MARK_MAX_EMBED_CHUNKS_PER_SESSION",
-                40,
-                Some(1),
+                200,
+                Some(0),
                 Some(100_000),
             )? as usize,
             max_attachment_bytes: env_int(
                 "MARK_MAX_ATTACHMENT_BYTES",
-                512 * 1024,
+                2 * 1024 * 1024,
                 Some(1),
                 Some(1024 * 1024 * 1024),
             )? as usize,
             max_upload_bytes: env_int(
                 "MARK_MAX_UPLOAD_BYTES",
-                25 * 1024 * 1024,
+                100 * 1024 * 1024,
                 Some(1),
                 Some(4 * 1024 * 1024 * 1024),
             )? as usize,
-            detail_turn_page_size: env_int("MARK_DETAIL_TURN_PAGE_SIZE", 20, Some(1), Some(100))?
+            detail_turn_page_size: env_int("MARK_DETAIL_TURN_PAGE_SIZE", 50, Some(1), Some(500))?
                 as usize,
             detail_inline_turn_chars: env_int(
                 "MARK_DETAIL_INLINE_TURN_CHARS",
-                250_000,
+                1_000_000,
                 Some(1_000),
                 Some(10_000_000),
             )? as usize,
@@ -384,15 +387,27 @@ impl Config {
                 Some(100),
                 Some(100_000),
             )? as usize,
-            detail_file_limit: env_int("MARK_DETAIL_FILE_LIMIT", 40, Some(1), Some(1_000))?
+            detail_file_limit: env_int("MARK_DETAIL_FILE_LIMIT", 200, Some(1), Some(5_000))?
                 as usize,
-            detail_link_limit: env_int("MARK_DETAIL_LINK_LIMIT", 25, Some(1), Some(1_000))?
+            detail_link_limit: env_int("MARK_DETAIL_LINK_LIMIT", 100, Some(1), Some(5_000))?
                 as usize,
             detail_attachment_limit: env_int(
                 "MARK_DETAIL_ATTACHMENT_LIMIT",
-                100,
+                200,
                 Some(1),
-                Some(1_000),
+                Some(5_000),
+            )? as usize,
+            max_highlight_chars: env_int(
+                "MARK_MAX_HIGHLIGHT_CHARS",
+                DEFAULT_MAX_HIGHLIGHT_CHARS as i64,
+                Some(0),
+                Some(10_000_000),
+            )? as usize,
+            collection_ranked_limit: env_int(
+                "MARK_COLLECTION_RANKED_LIMIT",
+                COLLECTION_RANKED_LIMIT as i64,
+                Some(1),
+                Some(100_000),
             )? as usize,
             max_extracted_text_chars: env_int(
                 "MARK_MAX_EXTRACTED_TEXT_CHARS",
@@ -439,23 +454,25 @@ impl Config {
             session_state_dir: PathBuf::from("/nonexistent/session-state"),
             resume_command: "copilot --resume {id}".into(),
             auto_sync: false,
-            sync_interval: 20,
+            sync_interval: 5,
             sync_retry_base: 5.0,
             sync_retry_max: 300.0,
-            embed_model: "BAAI/bge-small-en-v1.5".into(),
+            embed_model: "builtin-hash".into(),
             hash_embed_dim: 256,
             embed_threads: 1,
-            embed_batch_size: 16,
+            embed_batch_size: 64,
             max_chunk_chars: 2000,
-            max_embed_chunks_per_session: 40,
-            max_attachment_bytes: 512 * 1024,
-            max_upload_bytes: 25 * 1024 * 1024,
-            detail_turn_page_size: 20,
-            detail_inline_turn_chars: 250_000,
+            max_embed_chunks_per_session: 200,
+            max_attachment_bytes: 2 * 1024 * 1024,
+            max_upload_bytes: 100 * 1024 * 1024,
+            detail_turn_page_size: 50,
+            detail_inline_turn_chars: 1_000_000,
             detail_summary_chars: 2_000,
-            detail_file_limit: 40,
-            detail_link_limit: 25,
-            detail_attachment_limit: 100,
+            detail_file_limit: 200,
+            detail_link_limit: 100,
+            detail_attachment_limit: 200,
+            max_highlight_chars: DEFAULT_MAX_HIGHLIGHT_CHARS,
+            collection_ranked_limit: COLLECTION_RANKED_LIMIT,
             max_extracted_text_chars: 5_000_000,
             max_pdf_pages: 1_000,
             source_overrides: HashMap::new(),

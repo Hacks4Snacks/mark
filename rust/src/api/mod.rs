@@ -240,7 +240,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(collections::router())
         .merge(usage::router())
         .merge(sources::router())
-        .merge(uploads::router());
+        .merge(uploads::router(&state.cfg));
 
     if state.cfg.enable_ask {
         router = router.merge(ask::router());

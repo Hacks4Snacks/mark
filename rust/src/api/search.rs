@@ -59,7 +59,7 @@ async fn api_search(
         only_ids: None,
         only_hidden: p.hidden,
     };
-    let limit = p.limit.clamp(1, 500);
+    let limit = p.limit.clamp(1, 2000);
     let q = p.q.clone();
     let mode = p.mode.clone();
     let sort = p.sort.clone();

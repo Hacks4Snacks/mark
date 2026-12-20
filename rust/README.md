@@ -10,7 +10,7 @@ Drop-in Rust implementation of Mark (`mark` HTTP server + `mark-mcp` stdio serve
   - Parallel source parsing with `rayon` (`vscode`, `claude_code`, `cline`, `copilot_cli`, `copilot_memory`, `cursor`, plus `chatgpt` and `grok` export importers).
   - Native CommonMark/GFM rendering (`comrak`) + CSS-classed syntax highlighting (`syntect`) + in-memory render cache.
   - Pooled SQLite WAL connections (`r2d2_sqlite`) and flat contiguous `Vec<f32>` vector matrix with per-session index spans.
-  - Parallel built-in feature-hashing embedder (`blake2b`, byte-compatible fingerprint with Python's `builtin-hash`) plus optional local ONNX embeddings and cross-encoder reranking via `--features semantic` (`fastembed`).
+  - Local ONNX transformer embeddings (`BAAI/bge-small-en-v1.5`) and cross-encoder reranking enabled by default via `fastembed` (models cached in `~/.mark/models`), plus a parallel `builtin-hash` fallback (`blake2b`, byte-compatible fingerprint with Python).
   - Pure-Rust PDF text extraction (`lopdf`) with bounded page/character caps.
 
 ## Quick start
@@ -19,17 +19,30 @@ Drop-in Rust implementation of Mark (`mark` HTTP server + `mark-mcp` stdio serve
 # Run QA (clippy -D warnings, tests, rustfmt check)
 make rust-qa
 
-# Build optimized release binaries
+# Build optimized release binaries (includes ONNX transformer embeddings by default)
 make rust-release
 
 # Run the HTTP server on http://127.0.0.1:8765
 make rust-run
 
-# Optional: build with ONNX transformer embeddings + cross-encoder reranker
-make rust-release RUST_FEATURES=semantic
+# Optional: build without ONNX (hash vectorizer only)
+cargo build --manifest-path rust/Cargo.toml --release --no-default-features
 
 # Run the MCP stdio server
 make rust-mcp
 ```
 
-All `MARK_*` environment variables and `~/.mark/sources.toml` overrides match the Python configuration reference in [docs/configuration.md](../docs/configuration.md).
+All `MARK_*` environment variables and `~/.mark/sources.toml` overrides match the Python configuration reference in [docs/configuration.md](../docs/configuration.md), with higher Rust defaults enabled by native performance:
+
+| Variable | Rust default | Notes |
+| --- | --- | --- |
+| `MARK_MAX_HIGHLIGHT_CHARS` | `64000` | Syntax-highlighting cap per code block (`0` = unlimited) |
+| `MARK_MAX_EMBED_CHUNKS_PER_SESSION` | `200` | Per-session semantic embedding cap (`0` = uncapped) |
+| `MARK_EMBED_BATCH_SIZE` | `64` | Chunks embedded per batch (up to `1024`) |
+| `MARK_DETAIL_TURN_PAGE_SIZE` | `50` | Initial/paged turns per session request (up to `500`) |
+| `MARK_DETAIL_INLINE_TURN_CHARS` | `1000000` | Inline turn render threshold (1 MB; deferred preview = 16 KB) |
+| `MARK_DETAIL_FILE_LIMIT` / `LINK` / `ATTACHMENT` | `200` / `100` / `200` | Metadata sidebar initial page sizes (up to `5000`) |
+| `MARK_COLLECTION_RANKED_LIMIT` | `2000` | Cap on ranked semantic/hybrid collection memberships |
+| `MARK_MAX_UPLOAD_BYTES` | `100 MiB` | Upload cap (HTTP body limit scales automatically) |
+| `MARK_MAX_ATTACHMENT_BYTES` | `2 MiB` | Captured agent-created attachment size limit |
+| `MARK_SYNC_INTERVAL` | `5` (s) | Background source-change poll interval (min `1` s) |

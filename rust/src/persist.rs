@@ -40,7 +40,7 @@ pub struct SessionMetrics {
     pub model: Option<String>,
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
-    pub premium_requests: Option<i64>,
+    pub premium_requests: Option<f64>,
     pub aiu: Option<f64>,
     pub est_cost_usd: Option<f64>,
     pub tokens_estimated: i64,

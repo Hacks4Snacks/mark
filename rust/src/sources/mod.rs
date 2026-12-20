@@ -116,8 +116,18 @@ pub fn snapshot_sqlite(cfg: &Config, src: &Path, dest: &Path) -> Result<PathBuf>
     if let Ok(source_conn) = ro_res
         && let Ok(mut target_conn) = Connection::open(dest)
     {
-        let backup_res = rusqlite::backup::Backup::new(&source_conn, &mut target_conn)
-            .and_then(|b| b.run_to_completion(100, Duration::from_millis(5), None));
+        let backup_res =
+            rusqlite::backup::Backup::new(&source_conn, &mut target_conn).and_then(|b| {
+                loop {
+                    match b.step(16_384)? {
+                        rusqlite::backup::StepResult::Done => return Ok(()),
+                        rusqlite::backup::StepResult::More => continue,
+                        _ => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                    }
+                }
+            });
         if backup_res.is_ok() {
             return Ok(dest.to_path_buf());
         }

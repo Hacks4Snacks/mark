@@ -373,8 +373,8 @@ fn topic_segments(title: &str, turns: &[TurnInput]) -> Vec<(String, f64)> {
         parts.push((title_text, 3.0));
     }
     for turn in turns {
-        let user = clip_words(&topic_plaintext(&turn.user_message), 1600);
-        let asst = clip_words(&topic_plaintext(&turn.assistant_response), 1000);
+        let user = clip_words(&topic_plaintext(&turn.user_message), 8000);
+        let asst = clip_words(&topic_plaintext(&turn.assistant_response), 4000);
         if !user.is_empty() {
             parts.push((user, 2.0));
         }

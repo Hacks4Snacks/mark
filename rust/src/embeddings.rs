@@ -177,6 +177,19 @@ mod onnx {
         EmbeddingModel, InitOptions, RerankInitOptions, RerankerModel, TextEmbedding, TextRerank,
     };
 
+    fn resolve_cache_dir(cfg: &Config) -> PathBuf {
+        for var in ["FASTEMBED_CACHE_PATH", "FASTEMBED_CACHE_DIR"] {
+            if let Ok(val) = std::env::var(var)
+                && !val.trim().is_empty()
+            {
+                return PathBuf::from(val);
+            }
+        }
+        let dir = cfg.data_dir.join("models");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
     fn map_embedding_model(name: &str) -> Option<EmbeddingModel> {
         match name {
             "BAAI/bge-small-en-v1.5" => Some(EmbeddingModel::BGESmallENV15),
@@ -199,12 +212,9 @@ mod onnx {
         pub fn try_new(cfg: &Config) -> Result<Self> {
             let model_enum =
                 map_embedding_model(&cfg.embed_model).unwrap_or(EmbeddingModel::BGESmallENV15);
-            let mut opts = InitOptions::new(model_enum).with_show_download_progress(false);
-            if let Ok(cache_dir) = std::env::var("FASTEMBED_CACHE_PATH")
-                && !cache_dir.trim().is_empty()
-            {
-                opts = opts.with_cache_dir(PathBuf::from(cache_dir));
-            }
+            let opts = InitOptions::new(model_enum)
+                .with_cache_dir(resolve_cache_dir(cfg))
+                .with_show_download_progress(false);
             let model = TextEmbedding::try_new(opts)?;
             let probe = model.embed(vec!["dimension probe"], Some(1))?;
             let dim = probe.first().map(|v| v.len()).unwrap_or(384);
@@ -262,12 +272,9 @@ mod onnx {
                 "BAAI/bge-reranker-base" => RerankerModel::BGERerankerBase,
                 _ => RerankerModel::JINARerankerV1TurboEn,
             };
-            let mut opts = RerankInitOptions::new(model_enum).with_show_download_progress(false);
-            if let Ok(cache_dir) = std::env::var("FASTEMBED_CACHE_PATH")
-                && !cache_dir.trim().is_empty()
-            {
-                opts = opts.with_cache_dir(PathBuf::from(cache_dir));
-            }
+            let opts = RerankInitOptions::new(model_enum)
+                .with_cache_dir(resolve_cache_dir(cfg))
+                .with_show_download_progress(false);
             let model = TextRerank::try_new(opts)?;
             Ok(Self {
                 model: Mutex::new(model),
@@ -297,7 +304,7 @@ mod onnx {
 
 pub struct EmbeddingEngine {
     cfg: Config,
-    embedder: OnceLock<Arc<dyn Embedder>>,
+    embedder: OnceLock<(Arc<dyn Embedder>, Option<String>)>,
     #[cfg(feature = "semantic")]
     reranker: OnceLock<Option<onnx::OnnxReranker>>,
     writer_mutex: Mutex<()>,
@@ -314,30 +321,64 @@ impl EmbeddingEngine {
         }
     }
 
-    pub fn embedder(&self) -> Arc<dyn Embedder> {
-        self.embedder
-            .get_or_init(|| {
-                #[cfg(feature = "semantic")]
-                {
-                    if let Ok(fe) = onnx::FastEmbedder::try_new(&self.cfg) {
+    fn init_embedder(&self) -> &(Arc<dyn Embedder>, Option<String>) {
+        self.embedder.get_or_init(|| {
+            let model_req = self.cfg.embed_model.trim();
+            if model_req.eq_ignore_ascii_case("builtin-hash")
+                || model_req.eq_ignore_ascii_case("builtin")
+            {
+                return (Arc::new(HashEmbedder::new(self.cfg.hash_embed_dim)), None);
+            }
+            #[cfg(feature = "semantic")]
+            {
+                match onnx::FastEmbedder::try_new(&self.cfg) {
+                    Ok(fe) => {
                         tracing::info!(
                             model = %fe.meta().name,
                             dim = fe.meta().dim,
                             "initialized fastembed ONNX embedder"
                         );
-                        return Arc::new(fe);
+                        (Arc::new(fe), None)
                     }
-                    tracing::warn!(
-                        "fastembed ONNX backend unavailable; falling back to builtin-hash vectorizer"
-                    );
+                    Err(err) => {
+                        tracing::warn!(
+                            model = %self.cfg.embed_model,
+                            error = %err,
+                            "fastembed ONNX backend unavailable; falling back to builtin-hash vectorizer"
+                        );
+                        (
+                            Arc::new(HashEmbedder::new(self.cfg.hash_embed_dim)),
+                            Some(format!(
+                                "Failed to load transformer model {}: {err}",
+                                self.cfg.embed_model
+                            )),
+                        )
+                    }
                 }
-                Arc::new(HashEmbedder::new(self.cfg.hash_embed_dim))
-            })
-            .clone()
+            }
+            #[cfg(not(feature = "semantic"))]
+            {
+                (
+                    Arc::new(HashEmbedder::new(self.cfg.hash_embed_dim)),
+                    Some(
+                        "Built without the 'semantic' feature; using builtin-hash vectorizer"
+                            .into(),
+                    ),
+                )
+            }
+        })
+    }
+
+    pub fn embedder(&self) -> Arc<dyn Embedder> {
+        self.init_embedder().0.clone()
+    }
+
+    pub fn init_error(&self) -> Option<&str> {
+        self.embedder.get().and_then(|(_, e)| e.as_deref())
     }
 
     pub fn loaded_fingerprint(&self) -> Option<String> {
-        self.embedder.get().map(|e| e.meta().fingerprint())
+        self.embedder.get().map(|(e, _)| e.meta().fingerprint())
     }
 
     pub fn embed_texts(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
@@ -352,7 +393,17 @@ impl EmbeddingEngine {
         {
             let opt = self
                 .reranker
-                .get_or_init(|| onnx::OnnxReranker::try_new(&self.cfg).ok());
+                .get_or_init(|| match onnx::OnnxReranker::try_new(&self.cfg) {
+                    Ok(r) => Some(r),
+                    Err(err) => {
+                        tracing::warn!(
+                            model = %self.cfg.rerank_model,
+                            error = %err,
+                            "fastembed ONNX reranker unavailable"
+                        );
+                        None
+                    }
+                });
             opt.as_ref().and_then(|r| r.scores(query, documents).ok())
         }
         #[cfg(not(feature = "semantic"))]
@@ -548,7 +599,7 @@ pub fn embedding_candidates_cte() -> &'static str {
        FROM chunks c \
      ), embedding_candidates AS ( \
        SELECT ranked_chunks.id FROM ranked_chunks CROSS JOIN embed_policy \
-       WHERE chunk_count <= max_chunks OR chunk_rank = 1 OR ( \
+       WHERE max_chunks <= 0 OR chunk_count <= max_chunks OR chunk_rank = 1 OR ( \
          chunk_count > 1 AND max_chunks > 1 AND \
          CAST((chunk_rank - 1) * (max_chunks - 1) / (chunk_count - 1) AS INTEGER) > \
          CAST((chunk_rank - 2) * (max_chunks - 1) / (chunk_count - 1) AS INTEGER) \
@@ -652,5 +703,27 @@ mod tests {
         let dot = |a: &[f32], b: &[f32]| -> f32 { a.iter().zip(b).map(|(x, y)| x * y).sum() };
         assert!((dot(&vecs[0], &vecs[0]) - 1.0).abs() < 1e-5);
         assert!(dot(&vecs[0], &vecs[1]) > dot(&vecs[0], &vecs[2]));
+    }
+
+    #[test]
+    fn embedding_candidates_cte_supports_uncapped_zero_and_sampling() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE chunks(id INTEGER PRIMARY KEY, session_id TEXT NOT NULL);",
+        )
+        .unwrap();
+        for i in 1..=25 {
+            conn.execute("INSERT INTO chunks VALUES (?, 's1')", params![i])
+                .unwrap();
+        }
+        let sql = format!(
+            "{}SELECT COUNT(*) FROM embedding_candidates",
+            embedding_candidates_cte()
+        );
+        let uncapped: i64 = conn.query_row(&sql, params![0i64], |r| r.get(0)).unwrap();
+        assert_eq!(uncapped, 25);
+
+        let capped: i64 = conn.query_row(&sql, params![5i64], |r| r.get(0)).unwrap();
+        assert_eq!(capped, 5);
     }
 }

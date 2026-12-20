@@ -1309,8 +1309,8 @@ impl SearchService {
             .iter()
             .map(|f| {
                 format!(
-                    "CASE WHEN length({f}) <= 4000 THEN {f} ELSE \
-                     substr({f}, max(1, instr({f}, ?) + CASE WHEN instr({f}, ?) > 0 THEN ? ELSE 0 END - 120), 4000) \
+                    "CASE WHEN length({f}) <= 16000 THEN {f} ELSE \
+                     substr({f}, max(1, instr({f}, ?) + CASE WHEN instr({f}, ?) > 0 THEN ? ELSE 0 END - 240), 16000) \
                      END AS {f}"
                 )
             })
@@ -1323,7 +1323,7 @@ impl SearchService {
             .join(" + ");
         let truncated = fields
             .iter()
-            .map(|f| format!("length(COALESCE({f}, '')) > 4000"))
+            .map(|f| format!("length(COALESCE({f}, '')) > 16000"))
             .collect::<Vec<_>>()
             .join(" OR ");
         let sql = format!(

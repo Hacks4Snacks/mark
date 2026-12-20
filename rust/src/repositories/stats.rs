@@ -80,7 +80,7 @@ pub fn overview(cfg: &Config, db: &Db) -> Result<Value> {
         refs.as_slice(),
         |r| r.get(0),
     )?;
-    let (cost, premium, duration): (f64, i64, f64) = conn.query_row(
+    let (cost, premium, duration): (f64, f64, f64) = conn.query_row(
         &format!(
             "SELECT COALESCE(SUM(est_cost_usd),0), COALESCE(SUM(premium_requests),0), \
              COALESCE(SUM(duration_seconds),0) FROM sessions WHERE {vclause}"
@@ -99,6 +99,13 @@ pub fn overview(cfg: &Config, db: &Db) -> Result<Value> {
     let embed_model = get_meta_conn(&conn, "embed_model")?;
     let last_ingest = get_meta_conn(&conn, "last_ingest")?;
 
+    let premium_rounded = (premium * 100.0).round() / 100.0;
+    let premium_val = if (premium_rounded - premium_rounded.round()).abs() < 1e-6 {
+        json!(premium_rounded.round() as i64)
+    } else {
+        json!(premium_rounded)
+    };
+
     Ok(json!({
         "sessions": visible,
         "by_source": by_source,
@@ -106,7 +113,7 @@ pub fn overview(cfg: &Config, db: &Db) -> Result<Value> {
         "files": files,
         "tags": tags,
         "total_cost_usd": (cost * 100.0).round() / 100.0,
-        "premium_requests": premium,
+        "premium_requests": premium_val,
         "total_duration_seconds": duration,
         "date_min": date_min,
         "date_max": date_max,

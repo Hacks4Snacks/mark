@@ -116,11 +116,16 @@ struct RenderIn {
     text: String,
 }
 
-async fn api_render(Json(body): Json<RenderIn>) -> ApiResult<Json<Value>> {
+async fn api_render(
+    State(state): State<AppState>,
+    Json(body): Json<RenderIn>,
+) -> ApiResult<Json<Value>> {
     if body.text.chars().count() > MAX_RENDER_TEXT_CHARS {
         return Err(ApiError::unprocessable("text exceeds maximum length"));
     }
-    Ok(Json(json!({ "html": render::render_markdown(&body.text) })))
+    Ok(Json(json!({
+        "html": render::render_markdown_with_limit(&body.text, state.cfg.max_highlight_chars)
+    })))
 }
 
 async fn api_pygments_css() -> Response {
@@ -132,13 +137,22 @@ async fn api_pygments_css() -> Response {
     resp
 }
 
-pub fn router() -> Router<AppState> {
+pub fn router(cfg: &crate::config::Config) -> Router<AppState> {
+    // Allow 1 MiB for multipart framing overhead above `max_upload_bytes` so
+    // the handler's own streaming byte check enforces the exact configured cap.
+    let upload_body_limit = cfg.max_upload_bytes.saturating_add(1024 * 1024);
     Router::new()
-        .route("/api/notes", post(api_add_note))
+        .route(
+            "/api/notes",
+            post(api_add_note).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .route(
             "/api/uploads",
-            post(api_upload).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+            post(api_upload).layer(DefaultBodyLimit::max(upload_body_limit)),
         )
-        .route("/api/render", post(api_render))
+        .route(
+            "/api/render",
+            post(api_render).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .route("/api/pygments.css", get(api_pygments_css))
 }
