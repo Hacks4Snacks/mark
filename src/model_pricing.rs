@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use serde::Deserialize;
 
-const EMBEDDED_PRICING_JSON: &str = include_str!("../../mark/model_pricing.json");
+const EMBEDDED_PRICING_JSON: &str = include_str!("../model_pricing.json");
 
 #[derive(Debug, Clone, Copy)]
 pub struct PriceEntry {

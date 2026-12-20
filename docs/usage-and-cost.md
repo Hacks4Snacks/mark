@@ -78,7 +78,7 @@ counters, not conversions from this price table.
 
 All figures are **USD per million tokens** at the standard, shortest-context
 text rate. For the full catalog and historical variants, see
-[the registry](../mark/model_pricing.json).
+[the registry](../model_pricing.json).
 
 | Model | Input | Output | Cached input |
 | --- | ---: | ---: | ---: |

@@ -8,13 +8,13 @@ locally: no network, no API keys.
 
 ## Install
 
-The MCP server ships as an optional extra that adds the `mark-mcp` command:
+The `mark-mcp` binary is built alongside `mark`:
 
 ```bash
-pip install 'markive[mcp]'
+cargo install --path . --locked    # installs both `mark` and `mark-mcp`
+# or build locally into target/release/mark-mcp:
+make release
 ```
-
-(`markive-mcp` is an alias in case `mark-mcp` collides on your `PATH`.)
 
 ## Register the server
 

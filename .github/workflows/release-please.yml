@@ -23,9 +23,8 @@ jobs:
           # release-please opens/updates a "release PR" that bumps the version
           # and CHANGELOG from Conventional Commits. Merging it creates the
           # `v<version>` tag + GitHub Release, which in turn triggers the
-          # tag-based release workflows (release.yml -> build + GitHub Release
-          # artifacts, docker-publish.yml -> GHCR). NOTE: PyPI publishing is
-          # currently disabled (commented out) in release.yml.
+          # tag-based release workflows (release.yml -> native binaries +
+          # GitHub Release artifacts, docker-publish.yml -> GHCR).
           #
           # A PAT or GitHub App token is REQUIRED for that hand-off: tags pushed
           # by the default GITHUB_TOKEN do NOT trigger other workflows. Add a

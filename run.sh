@@ -1,26 +1,17 @@
 #!/usr/bin/env bash
-# mark launcher: sets up a local venv, installs deps, and starts the app.
+# mark launcher: builds the Rust release binary and starts the local server.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PY="${PYTHON:-python3}"
-VENV=".venv"
-
-if [ ! -d "$VENV" ]; then
-  echo "mark: creating virtual environment..."
-  "$PY" -m venv "$VENV"
-fi
-# shellcheck disable=SC1091
-source "$VENV/bin/activate"
-VENV_PY="$VENV/bin/python"
-
-"$VENV_PY" -m pip install -q --upgrade pip >/dev/null
-"$VENV_PY" -m pip install -q -r requirements.txt
-
-# Best-effort semantic-search upgrade. Falls back to the built-in vectorizer.
-if [ "${MARK_SKIP_SEMANTIC:-0}" != "1" ]; then
-  "$VENV_PY" -m pip install -q -r requirements-optional.txt 2>/dev/null \
-    || echo "mark: optional semantic deps unavailable for this Python — using built-in vectorizer."
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "mark: Rust toolchain (cargo) not found. Install from https://rustup.rs" >&2
+  exit 1
 fi
 
-exec "$VENV_PY" -m mark
+CARGO_ARGS=(--release --bin mark)
+if [ "${MARK_SKIP_SEMANTIC:-0}" = "1" ]; then
+  CARGO_ARGS+=(--no-default-features)
+fi
+
+cargo build "${CARGO_ARGS[@]}"
+exec ./target/release/mark "$@"

@@ -19,20 +19,14 @@ same local database.
 
 Upload a file and Mark extracts its text so it's searchable. Recognised text
 formats are read directly (`.txt`, `.md`, source code, `.json`, `.yaml`, `.toml`,
-and many more). **PDF** extraction works if the optional `pdf` extra is
-installed:
-
-```bash
-pip install 'markive[pdf]'
-```
+and many more), and pure-Rust **PDF** extraction is built in.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `MARK_MAX_UPLOAD_BYTES` | `25 MiB` | Largest file accepted |
+| `MARK_MAX_UPLOAD_BYTES` | `100 MiB` | Largest file accepted (HTTP body limit scales automatically) |
+| `MARK_MAX_ATTACHMENT_BYTES` | `2 MiB` | Captured agent-created attachment size limit |
 | `MARK_MAX_EXTRACTED_TEXT_CHARS` | `5000000` | Maximum extracted text retained |
 | `MARK_MAX_PDF_PAGES` | `1000` | Maximum pages inspected per PDF |
-| `MARK_PDF_EXTRACT_TIMEOUT` | `30` | Maximum PDF extraction seconds |
-| `MARK_PDF_EXTRACT_MEMORY_BYTES` | `512 MiB` | Isolated PDF extraction memory ceiling |
 
 Uploaded files are stored under `~/.mark/uploads/`.
 

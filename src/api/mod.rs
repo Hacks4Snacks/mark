@@ -27,7 +27,7 @@ use crate::ingest::IngestService;
 use crate::search::SearchService;
 
 #[derive(Embed)]
-#[folder = "../mark/web"]
+#[folder = "web"]
 struct EmbeddedWebAssets;
 
 #[derive(Clone)]

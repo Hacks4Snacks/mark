@@ -4,8 +4,8 @@ use anyhow::Result;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
-use mark_rs::api::{AppState, build_router};
-use mark_rs::config::Config;
+use mark::api::{AppState, build_router};
+use mark::config::Config;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -25,7 +25,7 @@ async fn main() -> Result<()> {
 
     let router = build_router(state);
     let listener = TcpListener::bind(addr).await?;
-    println!("Mark (Rust) - http://{}:{}", cfg.host, cfg.port);
+    println!("Mark - http://{}:{}", cfg.host, cfg.port);
 
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())

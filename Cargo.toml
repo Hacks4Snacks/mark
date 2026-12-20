@@ -1,13 +1,13 @@
 [package]
-name = "mark-rs"
+name = "mark"
 version = "0.6.0"
 edition = "2024"
-description = "Mark — Multi-session Agent Recall Keeper (Rust rewrite): a local, private, searchable archive of your AI coding chats with hybrid semantic search."
+description = "Mark — Multi-session Agent Recall Keeper: a local, private, searchable archive of your AI coding chats with hybrid semantic search."
 license = "MIT"
 default-run = "mark"
 
 [lib]
-name = "mark_rs"
+name = "mark"
 path = "src/lib.rs"
 
 [[bin]]
@@ -31,7 +31,7 @@ blake2 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 comrak = { version = "0.35", default-features = false }
 dirs = "6"
-fastembed = { version = "4", optional = true }
+fastembed = { version = "4", default-features = false, features = ["ort-download-binaries", "hf-hub-rustls-tls"], optional = true }
 fs2 = "0.4"
 futures-util = "0.3"
 glob = "0.3"

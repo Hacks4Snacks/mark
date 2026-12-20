@@ -1,10 +1,9 @@
-<p align="center"><img src="../mark/web/favicon.svg" width="64" alt="Mark logo" /></p>
+<p align="center"><img src="../web/favicon.svg" width="64" alt="Mark logo" /></p>
 
 # Mark documentation
 
 Welcome to the reference docs for **Mark**, your local, private, searchable
-archive of every AI coding chat (the package is named `markive`; run it with the
-`mark` command).
+archive of every AI coding chat (run with the `mark` and `mark-mcp` binaries).
 
 These pages go deeper than the [project README](../README.md). Start with
 **Getting started**, then dip into whichever feature you need.

@@ -1,21 +1,17 @@
 # Mark — local QA & development helpers.
 #
 # Quick start:
-#   make install    # create .venv and install dev dependencies
-#   make qa         # lint + test + build (the local pre-PR gate)
+#   make qa         # clippy + test + fmt-check (the local pre-PR gate)
+#   make release    # build optimized binaries (target/release/mark & mark-mcp)
 #   make run        # start the app at http://127.0.0.1:8765
 #
 # Run `make` (or `make help`) to list every target.
 
+CARGO  ?= cargo
 PYTHON ?= python3
-VENV   := .venv
-BIN    := $(VENV)/bin
-PY     := $(BIN)/python
-PIP    := $(PY) -m pip
-STAMP  := $(VENV)/.install-stamp
 
-# Lint/test the same paths CI does.
-LINT_PATHS := mark tests
+# Optional feature overrides (semantic ONNX is enabled by default).
+CARGO_FLAGS ?=
 
 # Knobs for the docker/run targets (override on the command line, e.g.
 # `make run PORT=9000`).
@@ -25,99 +21,56 @@ PORT  ?= 8765
 .DEFAULT_GOAL := help
 
 
-# (Re)install whenever pyproject.toml changes. The stamp lives inside the venv
-# so a `make distclean` resets everything.
-$(STAMP): pyproject.toml
-	$(PYTHON) -m venv $(VENV)
-	$(PIP) install --upgrade pip
-	$(PIP) install -e ".[dev]"
-	@touch $(STAMP)
+.PHONY: build
+build: ## Build debug binaries (target/debug/mark & mark-mcp)
+	$(CARGO) build $(CARGO_FLAGS)
+
+.PHONY: release
+release: ## Build optimized release binaries (target/release/mark & mark-mcp)
+	$(CARGO) build --release $(CARGO_FLAGS)
 
 .PHONY: install
-install: $(STAMP) ## Create .venv and install the package + dev extras
+install: ## Install `mark` and `mark-mcp` into ~/.cargo/bin
+	$(CARGO) install --path . --locked $(CARGO_FLAGS)
 
-.PHONY: install-all
-install-all: $(STAMP) ## Also install optional extras (semantic, pdf, mcp)
-	$(PIP) install -e ".[all,dev]"
+.PHONY: clippy
+clippy: ## Lint Rust code with Clippy (-D warnings)
+	$(CARGO) clippy --all-targets $(CARGO_FLAGS) -- -D warnings
 
+.PHONY: fmt
+fmt: ## Format Rust code with rustfmt
+	$(CARGO) fmt
 
-.PHONY: lint
-lint: $(STAMP) ## Lint with ruff (matches CI)
-	$(PY) -m ruff check $(LINT_PATHS)
-
-.PHONY: format
-format: $(STAMP) ## Auto-format and apply safe lint fixes
-	$(PY) -m ruff format $(LINT_PATHS)
-	$(PY) -m ruff check --fix $(LINT_PATHS)
-
-.PHONY: format-check
-format-check: $(STAMP) ## Check formatting without modifying files
-	$(PY) -m ruff format --check $(LINT_PATHS)
+.PHONY: fmt-check
+fmt-check: ## Check Rust formatting without modifying files
+	$(CARGO) fmt --check
 
 .PHONY: test
-test: $(STAMP) ## Run the test suite
-	$(PY) -m pytest
+test: ## Run all Rust unit & integration tests
+	$(CARGO) test $(CARGO_FLAGS)
 
-.PHONY: build
-build: $(STAMP) ## Build sdist + wheel and verify metadata
-	$(PIP) install --quiet --upgrade build twine
-	$(PY) -m build
-	$(PY) -m twine check --strict dist/*
+.PHONY: pricing-check
+pricing-check: ## Validate model_pricing.json schema and freshness
+	$(PYTHON) scripts/update_model_pricing.py --check
 
 .PHONY: qa
-qa: lint test build ## Full local QA gate: lint + test + build
+qa: clippy test fmt-check ## Full local QA gate: clippy + test + fmt-check
 
 .PHONY: ci
 ci: qa docker-smoke ## Everything CI runs, including the container smoke test
 
 
 .PHONY: run
-run: $(STAMP) ## Run the app locally (default port 8765)
-	MARK_PORT=$(PORT) $(PY) -m mark
+run: release ## Build and run the HTTP server locally (default port 8765)
+	MARK_PORT=$(PORT) ./target/release/mark
+
+.PHONY: mcp
+mcp: release ## Build and run the MCP stdio server
+	./target/release/mark-mcp
 
 .PHONY: mcp-smoke
-mcp-smoke: $(STAMP) ## MCP stdio smoke test (needs the mcp extra + indexed data)
-	$(PIP) install --quiet -e ".[mcp]"
-	$(PY) scripts/mcp_smoke.py
-
-
-# ---------------------------------------------------------------------------
-# Rust rewrite targets (coexists with Python under rust/)
-# ---------------------------------------------------------------------------
-CARGO_MANIFEST := rust/Cargo.toml
-RUST_FEATURES  ?=
-
-.PHONY: rust-build
-rust-build: ## Build the Rust rewrite binaries (debug; semantic ONNX included by default)
-	cargo build --manifest-path $(CARGO_MANIFEST) $(if $(RUST_FEATURES),--features $(RUST_FEATURES),)
-
-.PHONY: rust-release
-rust-release: ## Build optimized Rust binaries (rust/target/release/mark & mark-mcp)
-	cargo build --manifest-path $(CARGO_MANIFEST) --release $(if $(RUST_FEATURES),--features $(RUST_FEATURES),)
-
-.PHONY: rust-test
-rust-test: ## Run all Rust unit & integration tests
-	cargo test --manifest-path $(CARGO_MANIFEST) $(if $(RUST_FEATURES),--features $(RUST_FEATURES),)
-
-.PHONY: rust-clippy
-rust-clippy: ## Lint Rust code with Clippy (-D warnings)
-	cargo clippy --manifest-path $(CARGO_MANIFEST) --all-targets $(if $(RUST_FEATURES),--features $(RUST_FEATURES),) -- -D warnings
-
-.PHONY: rust-fmt
-rust-fmt: ## Format Rust code with rustfmt
-	cargo fmt --manifest-path $(CARGO_MANIFEST)
-
-.PHONY: rust-qa
-rust-qa: rust-clippy rust-test ## Full Rust QA gate: clippy + test
-	cargo fmt --manifest-path $(CARGO_MANIFEST) --check
-
-.PHONY: rust-run
-rust-run: rust-release ## Run the Rust server locally (default port 8765)
-	MARK_PORT=$(PORT) rust/target/release/mark
-
-.PHONY: rust-mcp
-rust-mcp: rust-release ## Run the Rust MCP stdio server
-	rust/target/release/mark-mcp
+mcp-smoke: release ## MCP stdio smoke test against target/release/mark-mcp
+	$(PYTHON) scripts/mcp_smoke.py --bin ./target/release/mark-mcp
 
 
 .PHONY: docker-build
@@ -147,13 +100,8 @@ compose-down: ## Stop the docker compose stack
 
 
 .PHONY: clean
-clean: ## Remove build artifacts and caches
-	rm -rf dist *.egg-info .pytest_cache .ruff_cache .coverage htmlcov
-	find $(LINT_PATHS) -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
-
-.PHONY: distclean
-distclean: clean ## Also remove the virtualenv
-	rm -rf $(VENV)
+clean: ## Remove build artifacts
+	$(CARGO) clean
 
 .PHONY: help
 help: ## Show this help

@@ -139,31 +139,27 @@ match flow in on their own. See [Collections](collections.md).
 
 ## Semantic engine
 
-Semantic search needs vectors. Mark picks a backend automatically, in order:
+Semantic search needs vectors. Mark ships with local ONNX transformer support
+built in by default:
 
-1. [`fastembed`](https://github.com/qdrant/fastembed) — an ONNX transformer
-   (best quality; installed by the `semantic` extra, no PyTorch needed).
-2. [`model2vec`](https://github.com/MinishLab/model2vec) — fast static
-   embeddings.
-3. A **built-in NumPy hashing vectorizer** that always works offline.
+1. [`fastembed`](https://github.com/Anush008/fastembed-rs) — local ONNX
+   transformer (`BAAI/bge-small-en-v1.5`, cached under `~/.mark/models`).
+2. A **built-in parallel hashing vectorizer** (`builtin-hash`) that works
+   completely offline if the binary is built with `--no-default-features`, if
+   `MARK_EMBED_MODEL=builtin-hash` is set, or if model download is unavailable.
 
 The **Sources & index health** view shows the active/building backend and eligible
 chunk coverage, including built-in fallback or pending indexing. See
-[Sources](sources.md#inspecting-sources-in-the-app). To upgrade quality:
-
-```bash
-pip install -r requirements-optional.txt
-# or simply install the extra:
-pip install 'markive[semantic]'
-```
+[Sources](sources.md#inspecting-sources-in-the-app).
 
 ### Tuning embeddings
 
-| Variable                            | Default                  | Purpose                                                        |
-|-------------------------------------|--------------------------|----------------------------------------------------------------|
-| `MARK_EMBED_MODEL`                  | `BAAI/bge-small-en-v1.5` | fastembed model id                                             |
-| `MARK_EMBED_THREADS`                | a quarter, max 4         | CPU cap for the transformer backend (`0` = all cores, fastest) |
-| `MARK_MAX_EMBED_CHUNKS_PER_SESSION` | `40`                     | Cap on embedded chunks per session                             |
+| Variable                            | Default                  | Purpose                                                                      |
+|-------------------------------------|--------------------------|------------------------------------------------------------------------------|
+| `MARK_EMBED_MODEL`                  | `BAAI/bge-small-en-v1.5` | fastembed model id (`builtin-hash` forces offline fallback)                  |
+| `MARK_EMBED_THREADS`                | a quarter, max 4         | ONNX Runtime global thread cap (`0` = all cores, fastest)                    |
+| `MARK_EMBED_BATCH_SIZE`             | `32`                     | Chunks per sequential ONNX batch                                             |
+| `MARK_MAX_EMBED_CHUNKS_PER_SESSION` | `200`                    | Cap on embedded chunks per session (`0` = uncapped)                          |
 
 > **Keyword search always indexes every chunk** — nothing is lost from FTS. Only
 > *embeddings* are capped per session, because semantic search loads vectors into

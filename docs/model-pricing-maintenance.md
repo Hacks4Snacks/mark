@@ -1,6 +1,6 @@
 # Maintaining model pricing
 
-Mark ships a versioned model catalog in [the pricing registry](../mark/model_pricing.json). Runtime cost
+Mark ships a versioned model catalog in [the pricing registry](../model_pricing.json). Runtime cost
 calculation is fully local and deterministic; Mark never downloads model or
 pricing data while starting, indexing, or serving requests.
 
@@ -176,7 +176,7 @@ For each report:
 1. Open the linked official provider page and identify the real model or price
    change.
 2. Update canonical models, aliases, lifecycle status, prices, and effective or
-   review dates in `mark/model_pricing.json`.
+   review dates in `model_pricing.json`.
 3. Increment `revision` and set `verified_at` to the completed review date.
 4. After manually verifying every official page, accept their normalized
    snapshots:

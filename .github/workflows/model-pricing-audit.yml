@@ -99,7 +99,7 @@ jobs:
         or a tracked LiteLLM price conflict.
 
         Review the generated report, verify every proposed change against the
-        linked official provider page, update `mark/model_pricing.json`, refresh
+        linked official provider page, update `model_pricing.json`, refresh
         source snapshots, and remove the report before merging.
 
         LiteLLM is a discovery and cross-check source, not pricing authority.

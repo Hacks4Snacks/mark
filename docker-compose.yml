@@ -36,8 +36,8 @@ services:
       MARK_ENABLE_ASK: "1"
       MARK_OLLAMA_URL: "http://host.docker.internal:11434"
       # MARK_EMBED_THREADS: "2"
-      # Cap on embedded chunks per session (keyword/FTS indexes all chunks).
-      # MARK_MAX_EMBED_CHUNKS_PER_SESSION: "40"
+      # Cap on embedded chunks per session (keyword/FTS indexes all chunks; 0 = uncapped).
+      # MARK_MAX_EMBED_CHUNKS_PER_SESSION: "200"
     volumes:
       - mark-data:/app/data
       # --- your conversation sources, mounted READ-ONLY onto the in-container

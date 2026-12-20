@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 use tempfile::tempdir;
 use tower::ServiceExt;
 
-use mark_rs::api::{AppState, build_router};
-use mark_rs::config::{Config, SourceConfig};
-use mark_rs::mcp::McpServer;
+use mark::api::{AppState, build_router};
+use mark::config::{Config, SourceConfig};
+use mark::mcp::McpServer;
 
 async fn send_json(
     app: &axum::Router,
@@ -801,7 +801,7 @@ async fn legacy_python_sqlite_migrations_and_background_coordinator() {
         let ver: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(ver, mark_rs::db::migrations::CURRENT_VERSION);
+        assert_eq!(ver, mark::db::migrations::CURRENT_VERSION);
         let att_count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM documents WHERE source_path IS NULL AND storage_kind = 'inline'",
@@ -851,4 +851,39 @@ async fn legacy_python_sqlite_migrations_and_background_coordinator() {
     assert_eq!(sres["results"][0]["id"], "legacy-1");
 
     state.background.stop();
+}
+
+#[tokio::test]
+async fn embedded_web_assets_match_source_byte_for_byte() {
+    let dir = tempdir().unwrap();
+    let mut cfg = Config::for_data_dir(dir.path());
+    disable_all_sources(&mut cfg);
+    let state = AppState::new(cfg).unwrap();
+    let app = build_router(state);
+
+    let web_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+    let mut count = 0usize;
+    for entry in walkdir::WalkDir::new(&web_root)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file())
+    {
+        let rel = entry
+            .path()
+            .strip_prefix(&web_root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let uri = if rel == "index.html" {
+            "/".to_string()
+        } else {
+            format!("/{rel}")
+        };
+        let (code, _hdrs, body) = send_raw(&app, &uri).await;
+        assert_eq!(code, StatusCode::OK, "asset {uri} returned {code}");
+        let expected = fs::read(entry.path()).unwrap();
+        assert_eq!(body, expected, "asset {uri} differs from web/{rel}");
+        count += 1;
+    }
+    assert!(count >= 10, "expected web assets under web/, found {count}");
 }

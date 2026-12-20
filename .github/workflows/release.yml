@@ -1,4 +1,4 @@
-name: Release (PyPI)
+name: Release (Binaries)
 
 on:
   push:
@@ -8,68 +8,60 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   build:
-    name: Build distributions
-    runs-on: ubuntu-latest
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Verify tag matches package version
-        if: github.ref_type == 'tag'
+      - name: Verify tag matches Cargo.toml version
+        id: version
+        shell: bash
         run: |
           set -euo pipefail
-          pkg_version="$(python -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")"
-          tag="${GITHUB_REF_NAME#v}"
-          echo "pyproject version: $pkg_version | tag: $tag"
-          if [ "$pkg_version" != "$tag" ]; then
-            echo "::error::Tag '$GITHUB_REF_NAME' does not match pyproject version '$pkg_version'. Bump the version or fix the tag."
-            exit 1
+          pkg_version="$(python3 -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('Cargo.toml').read_text())['package']['version'])")"
+          echo "version=$pkg_version" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME#v}"
+            echo "Cargo.toml version: $pkg_version | tag: $tag"
+            if [ "$pkg_version" != "$tag" ]; then
+              echo "::error::Tag '$GITHUB_REF_NAME' does not match Cargo.toml version '$pkg_version'. Bump the version or fix the tag."
+              exit 1
+            fi
           fi
 
-      - name: Build sdist + wheel
-        run: |
-          python -m pip install --upgrade pip build twine
-          python -m build
+      - name: Build release binaries
+        run: cargo build --release --locked --bins
 
-      - name: Verify distribution metadata
-        run: twine check --strict dist/*
-
-      - name: Smoke test installed wheel assets
+      - name: Package tarball
+        shell: bash
         run: |
           set -euo pipefail
-          repo="$PWD"
-          work="$(mktemp -d)"
-          python -m venv "$work/venv"
-          "$work/venv/bin/python" -m pip install --quiet dist/*.whl "httpx>=0.27"
-          cd "$work"
-          "$work/venv/bin/python" "$repo/scripts/package_smoke.py" --require-installed
+          mkdir -p dist
+          archive="mark-${{ steps.version.outputs.version }}-${{ matrix.target }}.tar.gz"
+          tar -C target/release -czf "dist/$archive" mark mark-mcp
 
       - uses: actions/upload-artifact@v7
         with:
-          name: dist
+          name: dist-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
-
-  # pypi-publish:
-  #   name: Publish to PyPI
-  #   needs: build
-  #   runs-on: ubuntu-latest
-  #   environment:
-  #     name: pypi
-  #     url: https://pypi.org/p/markive
-  #   permissions:
-  #     id-token: write # OIDC token for Trusted Publishing
-  #   steps:
-  #     - uses: actions/download-artifact@v8
-  #       with:
-  #         name: dist
-  #         path: dist
-  #     - name: Publish to PyPI
-  #       uses: pypa/gh-action-pypi-publish@release/v1
 
   github-release:
     name: Attach artifacts to GitHub Release
@@ -81,8 +73,15 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: dist
+          pattern: dist-*
           path: dist
+          merge-multiple: true
+      - name: Generate SHA-256 checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - name: Create or update release
         env:
           GH_TOKEN: ${{ github.token }}
