@@ -352,7 +352,7 @@ impl Config {
                 Some(0),
                 Some(1024),
             )? as usize,
-            embed_batch_size: env_int("MARK_EMBED_BATCH_SIZE", 64, Some(1), Some(1_024))? as usize,
+            embed_batch_size: env_int("MARK_EMBED_BATCH_SIZE", 32, Some(1), Some(1_024))? as usize,
             max_chunk_chars: env_int("MARK_MAX_CHUNK_CHARS", 2000, Some(1), Some(10_000_000))?
                 as usize,
             max_embed_chunks_per_session: env_int(

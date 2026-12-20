@@ -1720,6 +1720,7 @@ dependencies = [
  "libc",
  "lopdf",
  "mime_guess",
+ "ort",
  "r2d2",
  "r2d2_sqlite",
  "rand 0.8.8",

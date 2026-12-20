@@ -177,6 +177,43 @@ mod onnx {
         EmbeddingModel, InitOptions, RerankInitOptions, RerankerModel, TextEmbedding, TextRerank,
     };
 
+    static ORT_ENV_THREADS: OnceLock<usize> = OnceLock::new();
+
+    /// Configure ONNX Runtime's global thread pool before `fastembed` builds any
+    /// session. `ort` automatically calls `DisablePerSessionThreads` when a global
+    /// pool is registered, overriding `fastembed-rs`'s hardcoded
+    /// `available_parallelism()` and disabling CPU-burning spin-waits.
+    fn init_ort_thread_pool(cfg: &Config) -> usize {
+        *ORT_ENV_THREADS.get_or_init(|| {
+            let threads = if cfg.embed_threads == 0 {
+                std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(1)
+            } else {
+                cfg.embed_threads
+            };
+            let result = ort::environment::GlobalThreadPoolOptions::default()
+                .with_intra_threads(threads)
+                .and_then(|o| o.with_inter_threads(1))
+                .and_then(|o| o.with_spin_control(false))
+                .and_then(|opts| {
+                    ort::init()
+                        .with_name("mark")
+                        .with_telemetry(false)
+                        .with_global_thread_pool(opts)
+                        .commit()
+                });
+            if let Err(err) = result {
+                tracing::warn!(
+                    error = %err,
+                    threads,
+                    "failed to configure ONNX Runtime global thread pool"
+                );
+            }
+            threads
+        })
+    }
+
     fn resolve_cache_dir(cfg: &Config) -> PathBuf {
         for var in ["FASTEMBED_CACHE_PATH", "FASTEMBED_CACHE_DIR"] {
             if let Ok(val) = std::env::var(var)
@@ -206,10 +243,12 @@ mod onnx {
         meta: EmbedderMeta,
         model: Mutex<TextEmbedding>,
         batch_size: usize,
+        threads: usize,
     }
 
     impl FastEmbedder {
         pub fn try_new(cfg: &Config) -> Result<Self> {
+            let threads = init_ort_thread_pool(cfg);
             let model_enum =
                 map_embedding_model(&cfg.embed_model).unwrap_or(EmbeddingModel::BGESmallENV15);
             let opts = InitOptions::new(model_enum)
@@ -226,8 +265,13 @@ mod onnx {
                     backend: "fastembed",
                 },
                 model: Mutex::new(model),
-                batch_size: cfg.embed_batch_size,
+                batch_size: cfg.embed_batch_size.max(1),
+                threads,
             })
+        }
+
+        pub fn threads(&self) -> usize {
+            self.threads
         }
     }
 
@@ -240,25 +284,31 @@ mod onnx {
             if texts.is_empty() {
                 return Ok(Vec::new());
             }
-            let owned: Vec<String> = texts.iter().map(|s| (*s).to_string()).collect();
             let guard = self
                 .model
                 .lock()
                 .map_err(|_| anyhow::anyhow!("model lock poisoned"))?;
-            let mut vecs = guard.embed(owned, Some(self.batch_size))?;
-            for v in &mut vecs {
-                let norm = v
-                    .iter()
-                    .map(|x| (*x as f64) * (*x as f64))
-                    .sum::<f64>()
-                    .sqrt() as f32;
-                if norm > 0.0 {
-                    for x in v.iter_mut() {
-                        *x /= norm;
+            let mut out = Vec::with_capacity(texts.len());
+            for chunk in texts.chunks(self.batch_size) {
+                let owned: Vec<String> = chunk.iter().map(|s| (*s).to_string()).collect();
+                // Pass exact chunk len so fastembed's par_chunks runs 1 sequential batch
+                // instead of fanning out concurrent ONNX sessions across Rayon.
+                let mut vecs = guard.embed(owned, Some(chunk.len()))?;
+                for v in &mut vecs {
+                    let norm = v
+                        .iter()
+                        .map(|x| (*x as f64) * (*x as f64))
+                        .sum::<f64>()
+                        .sqrt() as f32;
+                    if norm > 0.0 {
+                        for x in v.iter_mut() {
+                            *x /= norm;
+                        }
                     }
                 }
+                out.extend(vecs);
             }
-            Ok(vecs)
+            Ok(out)
         }
     }
 
@@ -268,6 +318,7 @@ mod onnx {
 
     impl OnnxReranker {
         pub fn try_new(cfg: &Config) -> Result<Self> {
+            let _ = init_ort_thread_pool(cfg);
             let model_enum = match cfg.rerank_model.as_str() {
                 "BAAI/bge-reranker-base" => RerankerModel::BGERerankerBase,
                 _ => RerankerModel::JINARerankerV1TurboEn,
@@ -285,16 +336,19 @@ mod onnx {
             if documents.is_empty() {
                 return Ok(Vec::new());
             }
-            let docs: Vec<&str> = documents.to_vec();
             let guard = self
                 .model
                 .lock()
                 .map_err(|_| anyhow::anyhow!("reranker lock poisoned"))?;
-            let results = guard.rerank(query, docs, false, None)?;
             let mut ordered = vec![f64::NEG_INFINITY; documents.len()];
-            for r in results {
-                if r.index < ordered.len() {
-                    ordered[r.index] = r.score as f64;
+            for (chunk_idx, chunk) in documents.chunks(32).enumerate() {
+                let offset = chunk_idx * 32;
+                let docs: Vec<&str> = chunk.to_vec();
+                let results = guard.rerank(query, docs, false, Some(chunk.len()))?;
+                for r in results {
+                    if offset + r.index < ordered.len() {
+                        ordered[offset + r.index] = r.score as f64;
+                    }
                 }
             }
             Ok(ordered)
@@ -336,6 +390,7 @@ impl EmbeddingEngine {
                         tracing::info!(
                             model = %fe.meta().name,
                             dim = fe.meta().dim,
+                            threads = fe.threads(),
                             "initialized fastembed ONNX embedder"
                         );
                         (Arc::new(fe), None)

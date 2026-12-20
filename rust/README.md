@@ -38,7 +38,8 @@ All `MARK_*` environment variables and `~/.mark/sources.toml` overrides match th
 | --- | --- | --- |
 | `MARK_MAX_HIGHLIGHT_CHARS` | `64000` | Syntax-highlighting cap per code block (`0` = unlimited) |
 | `MARK_MAX_EMBED_CHUNKS_PER_SESSION` | `200` | Per-session semantic embedding cap (`0` = uncapped) |
-| `MARK_EMBED_BATCH_SIZE` | `64` | Chunks embedded per batch (up to `1024`) |
+| `MARK_EMBED_THREADS` | `cores/4` (1–4) | ONNX Runtime global intra-op thread cap (`0` = all cores; spin-wait disabled) |
+| `MARK_EMBED_BATCH_SIZE` | `32` | Chunks embedded per sequential ONNX batch (up to `1024`) |
 | `MARK_DETAIL_TURN_PAGE_SIZE` | `50` | Initial/paged turns per session request (up to `500`) |
 | `MARK_DETAIL_INLINE_TURN_CHARS` | `1000000` | Inline turn render threshold (1 MB; deferred preview = 16 KB) |
 | `MARK_DETAIL_FILE_LIMIT` / `LINK` / `ATTACHMENT` | `200` / `100` / `200` | Metadata sidebar initial page sizes (up to `5000`) |

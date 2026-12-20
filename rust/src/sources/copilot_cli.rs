@@ -905,7 +905,8 @@ impl WatchedSource for CopilotCliSource {
             format!("version:{INGEST_VERSION}"),
             "event-discovery:1".into(),
         ];
-        for suffix in ["", "-wal", "-shm"] {
+        // Omit `-shm`: SQLite mutates the volatile WAL-index mtime even on read-only opens.
+        for suffix in ["", "-wal"] {
             let p = PathBuf::from(format!("{}{suffix}", store.display()));
             if let Ok(st) = fs::metadata(&p) {
                 parts.push(format!("c{suffix}:{}:{}", file_mtime_ns(&st), st.len()));

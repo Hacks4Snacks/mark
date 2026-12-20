@@ -378,7 +378,8 @@ fn load_bubbles(
 }
 
 fn vscdb_signature(store: &Path) -> String {
-    ["", "-wal", "-shm"]
+    // Omit `-shm`: SQLite mutates the volatile WAL-index mtime even on read-only opens.
+    ["", "-wal"]
         .into_iter()
         .map(|suffix| {
             let p = PathBuf::from(format!("{}{suffix}", store.display()));
@@ -421,7 +422,8 @@ impl WatchedSource for CursorSource {
     fn fingerprint(&self, _cfg: &Config, scfg: &SourceConfig) -> Result<String> {
         let mut parts = Vec::new();
         for store in &scfg.roots {
-            for suffix in ["", "-wal", "-shm"] {
+            // Omit `-shm`: SQLite mutates the volatile WAL-index mtime even on read-only opens.
+            for suffix in ["", "-wal"] {
                 let p = PathBuf::from(format!("{}{suffix}", store.display()));
                 if let Ok(st) = fs::metadata(&p) {
                     parts.push(format!("cu{suffix}:{}:{}", file_mtime_ns(&st), st.len()));

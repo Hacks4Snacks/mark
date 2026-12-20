@@ -158,6 +158,15 @@ impl CoordState {
     }
 }
 
+fn lower_background_thread_priority() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        // Keep background ingestion and ONNX embedding at Utility QoS so they never
+        // starve foreground apps or interactive HTTP requests.
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    }
+}
+
 fn retry_delay(cfg: &Config, attempt: u32) -> f64 {
     let exp = attempt.saturating_sub(1).min(30);
     let base = cfg.sync_retry_base.min(cfg.sync_retry_max);
@@ -409,6 +418,7 @@ impl BackgroundCoordinator {
     }
 
     fn worker_loop(self: Arc<Self>) {
+        lower_background_thread_priority();
         let (lock, cvar) = &*self.inner;
         {
             let mut st = lock.lock().unwrap();
@@ -556,6 +566,7 @@ impl BackgroundCoordinator {
     }
 
     fn sync_loop(self: Arc<Self>) {
+        lower_background_thread_priority();
         let (lock, cvar) = &*self.inner;
         {
             let mut st = lock.lock().unwrap();
