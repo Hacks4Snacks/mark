@@ -192,8 +192,11 @@ Mark reads Copilot CLI metrics from `events.jsonl` when available: model,
 wall-clock duration, input/output/cache token counts, premium requests and AIU.
 It estimates USD cost per model, accounting for cache reads and writes, then
 sums the session total. The [price table](docs/usage-and-cost.md) recognizes
-model aliases and can be replaced via `MARK_PRICING_FILE`. VS Code sessions
-(which don't log tokens) fall back to a text-based estimate, flagged as such.
+model aliases and can be replaced via `MARK_PRICING_FILE`. VS Code uses final
+per-request model and token metadata, estimating only missing counters. The
+[usage breakdown](docs/usage-and-cost.md#reading-the-breakdown) distinguishes
+measured and estimated tokens, reported and calculated costs, requested-only
+models, unattributed usage and non-LLM records.
 Each session detail also shows its **session id** and a copyable
 `copilot --resume <id>` command.
 

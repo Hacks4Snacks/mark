@@ -11,15 +11,14 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::config::{Config, SourceConfig, cline_family_sources, vscode_global_storage_roots};
-use crate::model_pricing;
 use crate::persist::{
-    SessionInput, SessionMetrics, TurnInput, load_file_signatures, record_file_signature,
-    write_session_tx,
+    SessionInput, SessionMetrics, TurnInput, UsagePart, load_file_signatures,
+    record_file_signature, write_session_tx,
 };
 use crate::sources::{
     IngestCounts, ProgressCb, WatchedSource, epoch_ms_to_iso, epoch_ms_val_to_iso, estimate_tokens,
-    extract_code_blocks, extract_urls, file_mtime_ns, parse_iso, repo_from_cwd, tool_trace,
-    ts_diff_seconds,
+    extract_code_blocks, extract_urls, file_mtime_ns, parse_iso, recorded_model, repo_from_cwd,
+    tool_trace, ts_diff_seconds,
 };
 
 static ENV_DETAILS_RE: LazyLock<Regex> =
@@ -197,8 +196,149 @@ fn val_to_f64(v: Option<&Value>) -> f64 {
         .unwrap_or(0.0)
 }
 
+const TASK_FILES: [&str; 4] = [
+    "api_conversation_history.json",
+    "history_item.json",
+    "ui_messages.json",
+    "task_metadata.json",
+];
+
+fn task_signature(task_dir: &Path) -> String {
+    let mut digest = Sha256::new();
+    for name in TASK_FILES {
+        if let Ok(stat) = fs::metadata(task_dir.join(name)) {
+            digest.update(name);
+            digest.update(file_mtime_ns(&stat).to_le_bytes());
+            digest.update(stat.len().to_le_bytes());
+        }
+    }
+    hex::encode(digest.finalize())
+}
+
+fn cline_counts(record: &Map<String, Value>) -> [i64; 4] {
+    ["tokensIn", "tokensOut", "cacheReads", "cacheWrites"]
+        .map(|key| val_to_i64(record.get(key)).max(0))
+}
+
+fn cline_usage(
+    cfg: &Config,
+    history: &Map<String, Value>,
+    metadata: &Value,
+    ui: &[Value],
+    messages: &[Value],
+    turns: &[TurnInput],
+) -> Vec<UsagePart> {
+    let mut models = std::collections::BTreeSet::new();
+    for record in metadata
+        .get("model_usage")
+        .or_else(|| metadata.get("modelUsage"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .chain(
+            messages
+                .iter()
+                .filter(|message| message["role"] == "assistant"),
+        )
+        .chain([metadata])
+    {
+        if let Some(name) = record.as_object().and_then(recorded_model) {
+            models.insert(name.to_owned());
+        }
+    }
+    if let Some(name) = recorded_model(history) {
+        models.insert(name.to_owned());
+    }
+    let has_task_model = models.len() == 1;
+    let mut requests = Vec::new();
+    let mut sums = [0_i64; 4];
+    for entry in ui.iter().filter(|entry| entry["say"] == "api_req_started") {
+        let Some(payload) = entry["text"]
+            .as_str()
+            .and_then(|text| serde_json::from_str::<Map<String, Value>>(text).ok())
+        else {
+            continue;
+        };
+        let model = recorded_model(&payload)
+            .or_else(|| entry.as_object().and_then(recorded_model))
+            .map(String::from);
+        models.extend(model.iter().cloned());
+        let counts = cline_counts(&payload);
+        for (total, count) in sums.iter_mut().zip(counts) {
+            *total += count;
+        }
+        let cost = val_to_f64(payload.get("cost"));
+        if counts != [0; 4] || cost > 0.0 {
+            requests.push((model, counts, cost));
+        }
+    }
+    let all_named = requests.iter().all(|(model, _, _)| model.is_some());
+    let sole_model = if models.len() == 1 && (has_task_model || all_named) {
+        models.pop_first()
+    } else {
+        None
+    };
+    let summary = cline_counts(history);
+    let total_cost = val_to_f64(history.get("totalCost"));
+    let request_cost: f64 = requests.iter().map(|row| row.2).sum();
+    let has_summary = summary != [0; 4];
+    let consistent = (!has_summary || summary == sums)
+        && (total_cost <= 0.0
+            || ((total_cost - request_cost).abs() < 0.00005
+                && requests.iter().all(|row| row.2 > 0.0)));
+    let estimate = !has_summary && sums == [0; 4];
+    if estimate || !consistent {
+        let counts = if has_summary { summary } else { sums };
+        let cost = if total_cost > 0.0 {
+            total_cost
+        } else if !has_summary || summary == sums {
+            request_cost
+        } else {
+            0.0
+        };
+        requests = vec![(None, counts, cost)];
+    }
+    requests
+        .into_iter()
+        .map(|(model, [input, output, read, write], cost)| {
+            let part = UsagePart {
+                model: model.or_else(|| sole_model.clone()),
+                input_tokens: if estimate {
+                    turns
+                        .iter()
+                        .map(|turn| estimate_tokens(&turn.user_message))
+                        .sum()
+                } else {
+                    input
+                },
+                output_tokens: if estimate {
+                    turns
+                        .iter()
+                        .map(|turn| estimate_tokens(&turn.assistant_response))
+                        .sum()
+                } else {
+                    output
+                },
+                input_estimated: estimate,
+                output_estimated: estimate,
+                ..Default::default()
+            };
+            if cost.is_finite() && cost > 0.0 {
+                UsagePart {
+                    cost_usd: cost,
+                    cost_reported: true,
+                    ..part
+                }
+            } else {
+                part.priced(cfg, read, write, false, 0)
+            }
+        })
+        .collect()
+}
+
 fn parse_cline_task(cfg: &Config, task_dir: &Path, source: &str) -> Option<SessionInput> {
-    let raw = fs::read(task_dir.join("api_conversation_history.json")).ok()?;
+    let [raw, history_bytes, ui_bytes, metadata_bytes] =
+        TASK_FILES.map(|name| fs::read(task_dir.join(name)).unwrap_or_default());
     let messages: Vec<Value> = serde_json::from_slice(&raw).ok()?;
     if messages.is_empty() {
         return None;
@@ -208,68 +348,15 @@ fn parse_cline_task(cfg: &Config, task_dir: &Path, source: &str) -> Option<Sessi
         return None;
     }
 
-    let history: Map<String, Value> = fs::read_to_string(task_dir.join("history_item.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-
-    let ui: Vec<Value> = fs::read_to_string(task_dir.join("ui_messages.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-
-    let payloads: Vec<Map<String, Value>> = ui
-        .iter()
-        .filter_map(|m| {
-            let obj = m.as_object()?;
-            if obj.get("say").and_then(|v| v.as_str()) != Some("api_req_started") {
-                return None;
-            }
-            let text = obj.get("text").and_then(|v| v.as_str())?;
-            serde_json::from_str::<Value>(text)
-                .ok()
-                .and_then(|v| v.as_object().cloned())
-        })
-        .collect();
-
-    let model = {
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        if let Ok(tm_raw) = fs::read_to_string(task_dir.join("task_metadata.json"))
-            && let Ok(tm) = serde_json::from_str::<Value>(&tm_raw)
-            && let Some(arr) = tm.get("model_usage").and_then(|v| v.as_array())
-        {
-            for u in arr {
-                if let Some(mid) = u.get("model_id").and_then(|v| v.as_str()) {
-                    *counts.entry(mid.to_string()).or_insert(0) += 1;
-                }
-            }
-        }
-        if let Some((m, _)) = counts.into_iter().max_by_key(|(_, c)| *c) {
-            Some(m.split_once('/').map(|(_, r)| r.to_string()).unwrap_or(m))
-        } else if let Some(acn) = history
-            .get("apiConfigName")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
-        {
-            Some(acn.to_string())
-        } else {
-            payloads.iter().find_map(|p| {
-                for key in ["model", "apiModelId", "modelId"] {
-                    if let Some(s) = p.get(key).and_then(|v| v.as_str()).map(str::trim)
-                        && !s.is_empty()
-                    {
-                        return Some(
-                            s.split_once('/')
-                                .map(|(_, r)| r.to_string())
-                                .unwrap_or_else(|| s.to_string()),
-                        );
-                    }
-                }
-                None
-            })
-        }
-    };
+    let history: Map<String, Value> = serde_json::from_slice(&history_bytes).unwrap_or_default();
+    let ui: Vec<Value> = serde_json::from_slice(&ui_bytes).unwrap_or_default();
+    let metadata: Value = serde_json::from_slice(&metadata_bytes).unwrap_or_default();
+    let usage = cline_usage(cfg, &history, &metadata, &ui, &messages, &turns);
+    let mut digest = Sha256::new();
+    for bytes in [raw, history_bytes, ui_bytes, metadata_bytes] {
+        digest.update(bytes.len().to_le_bytes());
+        digest.update(bytes);
+    }
 
     let workspace = history
         .get("workspace")
@@ -301,47 +388,6 @@ fn parse_cline_task(cfg: &Config, task_dir: &Path, source: &str) -> Option<Sessi
     } else {
         title
     };
-
-    let mut tokens_in = val_to_i64(history.get("tokensIn"));
-    let mut tokens_out = val_to_i64(history.get("tokensOut"));
-    let mut cache_r = val_to_i64(history.get("cacheReads"));
-    let mut cache_w = val_to_i64(history.get("cacheWrites"));
-    let mut cost = val_to_f64(history.get("totalCost"));
-
-    if tokens_in == 0 && tokens_out == 0 && !payloads.is_empty() {
-        let mut ui_cost = 0.0;
-        for j in &payloads {
-            tokens_in += val_to_i64(j.get("tokensIn"));
-            tokens_out += val_to_i64(j.get("tokensOut"));
-            cache_r += val_to_i64(j.get("cacheReads"));
-            cache_w += val_to_i64(j.get("cacheWrites"));
-            ui_cost += val_to_f64(j.get("cost"));
-        }
-        if cost == 0.0 {
-            cost = ui_cost;
-        }
-    }
-    let estimated = tokens_in == 0 && tokens_out == 0;
-    if estimated {
-        tokens_in = turns.iter().map(|t| estimate_tokens(&t.user_message)).sum();
-        tokens_out = turns
-            .iter()
-            .map(|t| estimate_tokens(&t.assistant_response))
-            .sum();
-    }
-    if cost == 0.0 {
-        cost = model_pricing::compute_cost(
-            model.as_deref(),
-            cfg.pricing_file.as_deref(),
-            tokens_in,
-            tokens_out,
-            cache_r,
-            cache_w,
-            false,
-            0,
-            true,
-        );
-    }
 
     let stamps: Vec<&str> = turns
         .iter()
@@ -406,18 +452,9 @@ fn parse_cline_task(cfg: &Config, task_dir: &Path, source: &str) -> Option<Sessi
         created_at: created,
         updated_at: updated,
         source_path: Some(task_dir.to_string_lossy().into_owned()),
-        content_hash: hex::encode(Sha256::digest(&raw)),
+        content_hash: hex::encode(digest.finalize()),
         turns,
-        metrics: SessionMetrics {
-            duration_seconds: duration,
-            model,
-            input_tokens: Some(tokens_in),
-            output_tokens: Some(tokens_out),
-            premium_requests: None,
-            aiu: None,
-            est_cost_usd: Some((cost * 10_000.0).round() / 10_000.0),
-            tokens_estimated: if estimated { 1 } else { 0 },
-        },
+        metrics: SessionMetrics::from_usage(usage, duration),
         extra_files: Vec::new(),
         attachments: Vec::new(),
     })
@@ -478,18 +515,14 @@ impl WatchedSource for ClineSource {
 
     fn fingerprint(&self, _cfg: &Config, scfg: &SourceConfig) -> Result<String> {
         let ext_map = cline_family_sources();
-        let mut count = 0usize;
-        let mut newest: i128 = 0;
-        for (task_dir, _) in iter_cline_task_dirs(&scfg.roots, &ext_map) {
-            if let Ok(st) = fs::metadata(task_dir.join("api_conversation_history.json")) {
-                count += 1;
-                let m = file_mtime_ns(&st);
-                if m > newest {
-                    newest = m;
-                }
-            }
+        let mut tasks = iter_cline_task_dirs(&scfg.roots, &ext_map);
+        tasks.sort_unstable();
+        let mut digest = Sha256::new();
+        for (task_dir, _) in tasks {
+            digest.update(task_dir.as_os_str().as_encoded_bytes());
+            digest.update(task_signature(&task_dir));
         }
-        Ok(format!("ag:{count}:{newest}"))
+        Ok(format!("ag:{}", hex::encode(digest.finalize())))
     }
 
     fn ingest(
@@ -514,11 +547,8 @@ impl WatchedSource for ClineSource {
         let mut to_parse: Vec<(PathBuf, String, String, String)> = Vec::new();
 
         for (task_dir, source) in iter_cline_task_dirs(&scfg.roots, &ext_map) {
-            let Ok(st) = fs::metadata(task_dir.join("api_conversation_history.json")) else {
-                continue;
-            };
             let sp = task_dir.to_string_lossy().into_owned();
-            let sig = format!("{}:{}", file_mtime_ns(&st), st.len());
+            let sig = task_signature(&task_dir);
             if !rebuild && sigs.get(&sp).map(String::as_str) == Some(sig.as_str()) {
                 counts.skipped += 1;
                 continue;

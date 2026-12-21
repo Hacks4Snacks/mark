@@ -187,6 +187,7 @@ fn parse_memory_file(
             aiu: None,
             est_cost_usd: Some(0.0),
             tokens_estimated: 0,
+            usage: Vec::new(),
         },
         extra_files: Vec::new(),
         attachments: att.into_iter().collect(),

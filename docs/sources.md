@@ -175,10 +175,11 @@ Mark keeps your archive current on its own:
 Source databases are read **read-only**; for live stores (like the Copilot CLI
 DB) Mark reads a consistent snapshot. Your original history is never modified.
 
-**Upgrading an existing archive:** Mark adds command outcomes to the local
-database automatically (schema 14). The next scan refreshes each enabled
-watched source once, including unchanged files, to pick up command outcomes,
-qualified repositories and corrected cost estimates. This pass can take
+**Upgrading an existing archive:** Mark adds the usage breakdown to the local
+database automatically (schema 15). The next scan refreshes enabled watched
+sources once, including unchanged files, to replay VS Code edits and recover
+[model and token information](usage-and-cost.md#where-the-numbers-come-from).
+Original files that are no longer available cannot be refreshed. This pass can take
 longer than usual. Manual tags, hidden status and collection pins survive.
 Subsequent scans are incremental. One-off imports are not reprocessed.
 

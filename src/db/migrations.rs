@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use crate::config::Config;
 use crate::db::schema::CURATED_SOLUTIONS_SCHEMA;
 
-pub const CURRENT_VERSION: i64 = 14;
+pub const CURRENT_VERSION: i64 = 15;
 
 fn table_names(conn: &Connection) -> Result<HashSet<String>> {
     let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type='table'")?;

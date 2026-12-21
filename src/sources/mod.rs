@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use crate::config::{Config, SourceConfig, home_dir};
 use crate::model_pricing;
-use crate::persist::{CodeBlockInput, SessionInput, SessionMetrics, TurnInput};
+use crate::persist::{CodeBlockInput, SessionInput, SessionMetrics, TurnInput, UsagePart};
 
 pub static FENCE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)```([\w+-]*)\n(.*?)```").unwrap());
@@ -526,6 +526,40 @@ pub fn estimate_tokens(text: &str) -> i64 {
     (text.chars().count() / 4) as i64
 }
 
+fn named_model(raw: &str) -> Option<&str> {
+    let name = raw.trim().rsplit('/').next()?.trim();
+    match name.to_ascii_lowercase().as_str() {
+        "" | "auto" | "auto-select" | "automatic" | "default" | "unknown" | "(unknown)"
+        | "<synthetic>" => None,
+        _ => Some(name),
+    }
+}
+
+fn model_id(value: &Value) -> Option<&str> {
+    named_model(value.as_str()?)
+}
+
+fn recorded_model(fields: &serde_json::Map<String, Value>) -> Option<&str> {
+    let info = fields.get("modelInfo").and_then(Value::as_object);
+    fields.get("resolvedModel").and_then(model_id).or_else(|| {
+        info.into_iter().chain([fields]).find_map(|record| {
+            ["modelId", "model_id", "modelName", "model", "apiModelId"]
+                .iter()
+                .find_map(|key| record.get(*key).and_then(model_id))
+        })
+    })
+}
+
+fn turn_usage(turn: &TurnInput, input: Option<i64>, output: Option<i64>) -> UsagePart {
+    UsagePart {
+        input_tokens: input.unwrap_or_else(|| estimate_tokens(&turn.user_message)),
+        output_tokens: output.unwrap_or_else(|| estimate_tokens(&turn.assistant_response)),
+        input_estimated: input.is_none(),
+        output_estimated: output.is_none(),
+        ..UsagePart::default()
+    }
+}
+
 pub fn estimate_metrics(cfg: &Config, turns: &[TurnInput]) -> SessionMetrics {
     let inp: i64 = turns.iter().map(|t| estimate_tokens(&t.user_message)).sum();
     let outp: i64 = turns
@@ -552,6 +586,7 @@ pub fn estimate_metrics(cfg: &Config, turns: &[TurnInput]) -> SessionMetrics {
         aiu: None,
         est_cost_usd: Some(cost),
         tokens_estimated: 1,
+        usage: Vec::new(),
     }
 }
 

@@ -15,7 +15,7 @@ use crate::persist;
 use crate::sources::{self, IngestCounts, ProgressCb};
 
 const EMBED_ERROR_KEY: &str = "embed_error";
-const WATCHED_IMPORT_VERSION: &str = "2";
+const WATCHED_IMPORT_VERSION: &str = "3";
 
 #[derive(Debug, Clone)]
 pub struct FingerprintSnapshot {

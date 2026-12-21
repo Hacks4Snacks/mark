@@ -109,14 +109,22 @@ function renderDetail(s) {
 
   const isHidden = !!s.hidden;
   const manualSet = new Set(s.manual_tags || []);
+  const usage = s.usage_by_model || [];
+  const modelLabel = part => part.model ? `${part.model}${part.requested_only ? " (requested)" : ""}` : "Unattributed";
+  const model = usage.length > 1 ? "Mixed usage" : usage.length ? modelLabel(usage[0]) : s.model;
+  const estimated = usage.reduce((sum, part) => sum + part.estimated_tokens, 0);
+  const reported = usage.reduce((sum, part) => sum + part.reported_cost, 0);
+  const measured = (s.input_tokens || 0) + (s.output_tokens || 0) - estimated;
+  const tokenBasis = usage.length && estimated && measured ? "Mixed" : s.tokens_estimated ? "Estimated" : "Measured";
+  const costBasis = reported > 0 ? (Math.abs(reported - s.est_cost_usd) < 0.00005 ? "Reported cost" : "Mixed cost") : "Est. cost";
   const meta = [
     `<span class="pill src-${s.source}">${srcMeta(s.source).icon} ${esc(srcMeta(s.source).label)}</span>`,
     s.repository ? `<span class="pill">${icon("folder")} ${esc(s.repository)}</span>` : "",
     `<span class="pill">${icon("clock")} ${fmtDate(s.updated_at || s.created_at)}</span>`,
     s.turn_count ? `<span class="pill">${icon("message")} ${s.turn_count} turns</span>` : "",
-    s.model ? `<span class="pill">${icon("cpu")} ${esc(s.model)}</span>` : "",
+    model ? `<span class="pill">${icon("cpu")} ${esc(model)}</span>` : "",
     fmtDuration(s.duration_seconds) ? `<span class="pill">${icon("timer")} ${fmtDuration(s.duration_seconds)}</span>` : "",
-    s.est_cost_usd ? `<span class="pill cost">~${fmtCost(s.est_cost_usd)}${s.tokens_estimated ? " est." : ""}</span>` : "",
+    s.est_cost_usd ? `<span class="pill cost">${costBasis === "Reported cost" ? "" : "~"}${fmtCost(s.est_cost_usd)}</span>` : "",
   ].join("");
 
   const files = (s.files || []);
@@ -136,16 +144,19 @@ function renderDetail(s) {
 
   // Usage / cost
   const usageRows = [];
-  if (s.model) usageRows.push(["Model", esc(s.model)]);
+  if (model && usage.length <= 1) usageRows.push(["Model", esc(model)]);
+  if (usage.length > 1) {
+    for (const part of usage) usageRows.push([esc(modelLabel(part)), fmtCost(part.cost)]);
+  }
   if (s.duration_seconds) usageRows.push(["Duration", fmtDuration(s.duration_seconds)]);
-  if (s.input_tokens || s.output_tokens) usageRows.push(["Tokens", `${fmtTokens(s.input_tokens)} in · ${fmtTokens(s.output_tokens)} out`]);
+  if (s.input_tokens || s.output_tokens) usageRows.push([`${tokenBasis} tokens`, `${fmtTokens(s.input_tokens)} in · ${fmtTokens(s.output_tokens)} out`]);
   if (s.premium_requests) usageRows.push(["Premium reqs", s.premium_requests]);
   if (s.aiu) usageRows.push(["AIU", s.aiu]);
-  if (s.est_cost_usd != null) usageRows.push([`Est. cost${s.tokens_estimated ? " *" : ""}`, `~${fmtCost(s.est_cost_usd)}`]);
+  if (s.est_cost_usd != null && s.source !== "copilot_memory") usageRows.push([costBasis, fmtCost(s.est_cost_usd)]);
   if (usageRows.length) {
     asideBlocks.push(`<div><h4>Usage</h4><div class="usage">${
       usageRows.map(([k, v]) => `<div class="usage-row"><span>${k}</span><b>${v}</b></div>`).join("")
-    }</div>${s.tokens_estimated ? '<div class="usage-note">* token counts estimated from text</div>' : ""}</div>`);
+    }</div>${tokenBasis === "Mixed" ? `<div class="usage-note">${fmtTokens(measured)} measured &middot; ${fmtTokens(estimated)} estimated</div>` : ""}</div>`);
   }
 
   if (filesTotal) {

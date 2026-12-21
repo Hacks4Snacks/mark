@@ -14,12 +14,13 @@ use sha2::{Digest, Sha256};
 use crate::attachments;
 use crate::config::{Config, SourceConfig, vscode_storage_roots};
 use crate::persist::{
-    AttachmentInput, SessionInput, TurnInput, load_file_signatures, record_file_signature,
-    write_session_tx,
+    AttachmentInput, SessionInput, SessionMetrics, TurnInput, UsagePart, load_file_signatures,
+    record_file_signature, write_session_tx,
 };
 use crate::sources::{
     IngestCounts, ProgressCb, WatchedSource, dedup_strings, derive_title, epoch_ms_val_to_iso,
-    estimate_metrics, extract_code_blocks, extract_urls, file_mtime_ns, friendly_repo, uri_to_path,
+    extract_code_blocks, extract_urls, file_mtime_ns, friendly_repo, model_id, turn_usage,
+    turns_duration, uri_to_path,
 };
 
 static MD_LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\]\(([^)]+)\)").unwrap());
@@ -445,127 +446,132 @@ fn parse_turn(req: &Map<String, Value>, index: i64) -> TurnInput {
     }
 }
 
+fn request_usage(cfg: &Config, request: &Value, turn: &TurnInput) -> UsagePart {
+    let result = &request["result"];
+    let metadata = &result["metadata"];
+    let resolved =
+        model_id(&metadata["resolvedModel"]).or_else(|| model_id(&result["resolvedModel"]));
+    let model = resolved.or_else(|| model_id(&request["modelId"]));
+    let tokens = |names: &[&str]| {
+        [metadata, &metadata["usage"], &result["usage"], request]
+            .into_iter()
+            .find_map(|fields| {
+                names
+                    .iter()
+                    .find_map(|name| fields[*name].as_i64().filter(|count| *count >= 0))
+            })
+    };
+    let input = tokens(&["promptTokens", "inputTokens"]);
+    let output = tokens(&["outputTokens", "completionTokens"]);
+    let cached = tokens(&["cacheReadTokens", "cachedInputTokens"])
+        .or_else(|| request["promptTokenDetails"]["cachedTokens"].as_i64())
+        .unwrap_or(0);
+    let mut usage = turn_usage(turn, input, output);
+    usage.model = model.map(String::from);
+    usage.requested_only = resolved.is_none() && model.is_some();
+    usage.priced(
+        cfg,
+        cached,
+        tokens(&["cacheWriteTokens"]).unwrap_or(0),
+        true,
+        0,
+    )
+}
+
 fn is_request(val: &Value) -> bool {
     val.as_object()
         .is_some_and(|o| o.contains_key("requestId") && o.contains_key("message"))
 }
 
-fn add_request(
-    req: &Map<String, Value>,
-    order: &mut Vec<String>,
-    by_id: &mut HashMap<String, Map<String, Value>>,
-    anon: &mut Vec<Map<String, Value>>,
-) -> Option<String> {
-    let Some(rid) = req.get("requestId").and_then(|v| v.as_str()) else {
-        anon.push(req.clone());
-        return None;
-    };
-    if let Some(stored) = by_id.get_mut(rid) {
-        let incoming = req
-            .get("response")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let existing_len = stored
-            .get("response")
-            .and_then(|v| v.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0);
-        if incoming.len() > existing_len {
-            stored.insert("response".into(), Value::Array(incoming));
-        }
-        for (k, v) in req {
-            if k != "response" {
-                stored.insert(k.clone(), v.clone());
+fn apply_session_edit(session: &mut Value, mut event: Map<String, Value>) -> Option<()> {
+    let kind = event.get("kind")?.as_u64()?;
+    let value = event.remove("v");
+    if kind == 0 {
+        *session = value.filter(Value::is_object)?;
+        return Some(());
+    }
+    let path = match event.remove("k") {
+        Some(Value::Array(path)) => path,
+        None if kind == 2 => {
+            let first = value.as_ref()?.as_array()?.first()?;
+            if is_request(first) {
+                vec![Value::from("requests")]
+            } else {
+                let last = session.get("requests")?.as_array()?.len().checked_sub(1)?;
+                vec![
+                    Value::from("requests"),
+                    Value::from(last),
+                    Value::from("response"),
+                ]
             }
         }
-    } else {
-        let mut stored = req.clone();
-        let resp = req
-            .get("response")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        stored.insert("response".into(), Value::Array(resp));
-        by_id.insert(rid.to_string(), stored);
-        order.push(rid.to_string());
+        _ => return None,
+    };
+    let (key, parents) = path.split_last()?;
+    let mut parent = session;
+    for part in parents {
+        parent = match part {
+            Value::String(name) => parent.get_mut(name)?,
+            _ => parent.get_mut(usize::try_from(part.as_u64()?).ok()?)?,
+        };
     }
-    Some(rid.to_string())
+    let target = match key {
+        Value::String(name) => {
+            let fields = parent.as_object_mut()?;
+            if kind == 3 || (kind == 1 && value.is_none()) {
+                fields.remove(name);
+                return Some(());
+            }
+            fields.entry(name.clone()).or_insert(Value::Null)
+        }
+        _ => parent.get_mut(usize::try_from(key.as_u64()?).ok()?)?,
+    };
+    match kind {
+        1 => *target = value.unwrap_or(Value::Null),
+        3 => *target = Value::Null,
+        2 => {
+            let additions = match value {
+                Some(Value::Array(items)) => items,
+                None => Vec::new(),
+                _ => return None,
+            };
+            if target.is_null() {
+                *target = Value::Array(Vec::new());
+            }
+            let items = target.as_array_mut()?;
+            if let Some(index) = event.get("i") {
+                let start = usize::try_from(index.as_u64()?).ok()?;
+                if start > items.len() {
+                    return None;
+                }
+                items.truncate(start);
+            }
+            items.extend(additions);
+        }
+        _ => return None,
+    }
+    Some(())
 }
 
 fn reconstruct_jsonl(text: &str) -> Option<Map<String, Value>> {
-    let mut base: Option<Map<String, Value>> = None;
-    let mut order: Vec<String> = Vec::new();
-    let mut by_id: HashMap<String, Map<String, Value>> = HashMap::new();
-    let mut anon: Vec<Map<String, Value>> = Vec::new();
-    let mut current: Option<String> = None;
-
+    let mut session = Value::Object(Map::new());
     for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(Value::Object(evt)) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let kind = evt.get("kind").and_then(|k| k.as_i64());
-        let v = evt.get("v");
-        if kind == Some(0) {
-            if let Some(Value::Object(obj)) = v {
-                if base.is_none() {
-                    base = Some(obj.clone());
-                }
-                if let Some(reqs) = obj.get("requests").and_then(|r| r.as_array()) {
-                    for r in reqs {
-                        if is_request(r) {
-                            add_request(r.as_object().unwrap(), &mut order, &mut by_id, &mut anon);
-                        }
-                    }
-                }
-                current = None;
-            }
-        } else if kind == Some(2)
-            && let Some(Value::Array(arr)) = v
-            && !arr.is_empty()
-        {
-            if is_request(&arr[0]) {
-                for r in arr {
-                    if is_request(r) {
-                        current =
-                            add_request(r.as_object().unwrap(), &mut order, &mut by_id, &mut anon);
-                    }
-                }
-            } else if let Some(ref cur_id) = current
-                && let Some(stored) = by_id.get_mut(cur_id)
-                && let Some(Value::Array(resp)) = stored.get_mut("response")
-            {
-                resp.extend(arr.iter().cloned());
-            }
+        if let Ok(Value::Object(event)) = serde_json::from_str(line) {
+            apply_session_edit(&mut session, event);
         }
     }
-
-    if base.is_none() && order.is_empty() {
+    let Value::Object(mut result) = session else {
         return None;
-    }
-    let mut result = base.unwrap_or_default();
-    let mut reqs: Vec<Value> = order
-        .into_iter()
-        .filter_map(|id| by_id.remove(&id).map(Value::Object))
-        .collect();
-    reqs.extend(anon.into_iter().map(Value::Object));
-
-    if !result.contains_key("lastMessageDate")
-        || result.get("lastMessageDate").is_some_and(|v| v.is_null())
-    {
-        let max_ts = reqs
+    };
+    let requests = result.get("requests")?.as_array()?;
+    if result.get("lastMessageDate").is_none_or(Value::is_null)
+        && let Some(timestamp) = requests
             .iter()
-            .filter_map(|r| r.get("timestamp").and_then(|t| t.as_i64()))
-            .max();
-        if let Some(ts) = max_ts {
-            result.insert("lastMessageDate".into(), Value::Number(ts.into()));
-        }
+            .filter_map(|request| request.get("timestamp")?.as_i64())
+            .max()
+    {
+        result.insert("lastMessageDate".into(), timestamp.into());
     }
-    result.insert("requests".into(), Value::Array(reqs));
     Some(result)
 }
 
@@ -694,7 +700,11 @@ pub fn parse_session(
     let created = epoch_ms_val_to_iso(data.get("creationDate"));
     let updated = epoch_ms_val_to_iso(data.get("lastMessageDate")).or_else(|| created.clone());
     let title = derive_title(&turns);
-    let metrics = estimate_metrics(cfg, &turns);
+    let usage = turns
+        .iter()
+        .map(|turn| request_usage(cfg, &requests[turn.turn_index as usize], turn))
+        .collect();
+    let metrics = SessionMetrics::from_usage(usage, turns_duration(&turns));
 
     Some(SessionInput {
         id: session_id,

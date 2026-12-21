@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { state } from "../web/js/state.js";
 import { doSearch, run } from "../web/js/views/list.js";
 import { currentRule } from "../web/js/views/collections.js";
+import { loadUsage } from "../web/js/views/usage.js";
 
 function setupList(context) {
   const initial = { ...state };
@@ -121,4 +122,29 @@ test("visible sort matches the requested order while browsing, searching and loa
   state.q = "";
   await check("oldest");
   assert.equal(select("#listTitle").textContent, "Oldest sessions");
+});
+
+test("usage distinguishes token measurement, attribution and reported costs", async context => {
+  const select = setupList(context);
+  const host = select("#usageBody");
+  host.addEventListener = () => {};
+  context.mock.method(globalThis, "fetch", async () => Response.json({
+    totals: { cost: 3, sessions: 4 },
+    coverage: {
+      llm_sessions: 2, non_llm_records: 2, measured_tokens: 100, estimated_tokens: 37,
+      measured_sessions: 1, mixed_sessions: 0, estimated_sessions: 1, unmetered_sessions: 0,
+      requested_sessions: 1, requested_cost: 1, unattributed_sessions: 1, unattributed_cost: 2,
+      reported_cost: 2, calculated_cost: 1,
+    },
+    by_model: [{ model: "chosen<name>", requested_only: true, cost: 1, sessions: 1 }],
+    unattributed_by_source: [{ source: "cursor", sessions: 1, input_tokens: 75, output_tokens: 25, cost: 2 }],
+  }));
+  await loadUsage();
+  assert.match(host.innerHTML, /2 non-LLM records/);
+  assert.match(host.innerHTML, /Measured<\/dt><dd>100/);
+  assert.match(host.innerHTML, /Estimated<\/dt><dd>37/);
+  assert.match(host.innerHTML, /Source-reported<\/dt><dd>\$2.00/);
+  assert.match(host.innerHTML, /chosen&lt;name&gt; \(requested\)/);
+  assert.match(host.innerHTML, /Unattributed usage by source[\s\S]*Cursor/);
+  assert.match(host.innerHTML, /Avg \/ LLM session[\s\S]*\$1.50/);
 });

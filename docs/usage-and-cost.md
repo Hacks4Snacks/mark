@@ -10,19 +10,38 @@ Open it from the **Usage** button in the top bar (or the `#/usage` deep link).
 
 The dashboard rolls up totals and breaks them down several ways:
 
-- **Totals** — sessions, estimated USD cost, premium requests, input/output
+- **Totals** — archive records, USD cost, premium requests, input/output
   tokens, total duration, and AIU (AI units).
 - **By day** — a timeline of sessions, cost, and premium requests.
-- **By model** — totals grouped by the session's display model (top 12).
+- **By model** — the 12 highest-cost named models. A session can contribute to
+  more than one model, but counts only once per model. Unattributed usage is
+  shown separately, never as the top model.
 - **By repository** — where the spend landed (top 12).
 - **By source** — VS Code vs Copilot CLI vs agents vs your notes.
 
-Hidden sessions are excluded from every total, so the numbers reflect what you
-actually care about. See [Managing your archive](managing-your-archive.md#hide-a-session).
+Hidden sessions and disabled sources are excluded from every total. Notes,
+uploads and Copilot memory count as **non-LLM records**. They are not unknown
+models and do not affect the average per LLM session.
+
+## Reading the breakdown
+
+- **Token counts:** measured tokens come from recorded counters. Estimated
+  tokens come from text length (about four characters per token). A session
+  can have both. A missing count is not a measured zero.
+- **Cost basis:** source-reported costs and calculated estimates are separate.
+  Measured tokens can still have an estimated price.
+- **Model attribution:** a requested model is a selection, not confirmation
+  of what ran. **Unattributed** means there was no usable model ID for some
+  or all of the usage. Expand **Unattributed usage by source** for the counts
+  and costs. Only the affected share of a mixed session is included here.
+
+These describe different properties of the same usage. Do not add the
+unattributed or requested-only amount to the total again. A named model
+missing from the price table keeps its name but uses the fallback rate.
 
 ## Where the numbers come from
 
-### Real metrics (Copilot CLI)
+### Copilot CLI and Claude Code
 
 Mark reads model names, duration, token counts, premium requests and AIU from
 `events.jsonl` when available. For sessions that switch models, Mark prices
@@ -32,15 +51,38 @@ estimate even if no new messages arrived.
 
 For example, 100,000 uncached input tokens on GPT-6 Luna cost $0.01 and the
 same number on GPT-6.3 Astra cost $0.80 at the reviewed rates. The total is
-**$0.81** whichever model was selected last. The dashboard still groups that
-session under one display model; it does not split it into separate usage rows.
+**$0.81** whichever model was selected last. Both models appear in the
+breakdown. Premium requests and AIU reported only at session level are not
+duplicated across models. Claude Code uses assistant message usage, including
+the separate cache creation and read rates.
 
-### Estimated metrics (VS Code & others)
+### VS Code
 
-Sources that don't log token usage (such as VS Code chat) fall back to a
-**text-based estimate**: tokens are approximated from message length (~4 chars
-per token) and duration from the first/last turn timestamps. These sessions are
-**flagged as estimated** so you can tell them apart from measured ones.
+Mark reconstructs the final requests from JSON or JSONL. Indexed edits replace
+the response suffix instead of appending every streaming snapshot. For each
+request, the resolved model in `result.metadata.resolvedModel` takes priority
+over the requested `modelId`. Automatic or default selections are not model IDs.
+Final prompt and output counters take priority over text estimates. When only
+one side is present, Mark estimates just the missing side. It never sums
+intermediate updates to the same counter.
+
+Reported prompts can include context and multiple model calls, not just the
+message you typed. Correcting streamed output can reduce output tokens while
+the input estimate rises. Without explicit cache counters, Mark prices that
+input at the uncached rate. A cache key or a prompt composition percentage
+is not evidence of how many tokens were served from cache.
+
+### Cursor and Cline-family agents
+
+Cursor uses reply model metadata ahead of a named composer selection. It
+ignores refunded replies, uses explicit cache counters when present and counts
+replies with output tokens as a **proxy** for premium requests.
+
+Cline-family imports check request metadata, including `modelInfo`, alongside
+the task's model history. A configuration profile name is not a model ID.
+Mark uses per-request splits when they reconcile with task totals. A positive
+reported cost takes precedence over a calculated price. If a single total
+cannot be divided reliably across multiple models, it stays unattributed.
 
 ## How cost is computed
 
@@ -70,12 +112,11 @@ not to over-count long agent sessions:
   existing **zero** fallback. That is an estimation convention, not a claim that
   hosted usage or local compute is free.
 
-> All costs are **estimates**. They depend on public list prices and won't
-> reflect your specific plan, discounts, or included quota.
+> These costs are **not a bill**. Neither source-reported figures nor public
+> list prices necessarily reflect your plan, discounts or included quota.
 
 The built-in values are standard text API rates. For models with request-level
-long-context pricing, Mark uses the base rate because imported session totals do
-not preserve each request's prompt size. Batch, flex, fast/priority/ultrafast processing,
+long-context pricing, Mark uses the base rate. Batch, flex, fast/priority/ultrafast processing,
 regional/data residency, cache-storage, and tool-call charges are excluded unless
 an explicitly priced model variant identifies that tariff (Composer 2.5 Fast).
 Cursor-specific third-party charges and
@@ -204,6 +245,10 @@ redirect to a different model may give a different estimate for older usage.
 
 ## Per-session cost
 
-Every conversation's detail view shows its own metrics — model, duration, token
-counts, and estimated cost — alongside its session id and resume command. Group
-spend across a whole effort with [Collections](collections.md#collection-overview).
+Session details show per-model amounts when available. Legacy sessions whose
+original files are unavailable keep their stored totals; Mark cannot reconstruct
+missing evidence. Group spend with [Collections](collections.md#collection-overview).
+
+`GET /api/usage` includes `coverage` and `unattributed_by_source` alongside
+the existing totals and charts. `GET /api/sessions/{id}` adds `usage_by_model`.
+Both return accounting metadata, not extra copies of the transcript.

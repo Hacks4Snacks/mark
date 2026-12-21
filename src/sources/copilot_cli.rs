@@ -10,10 +10,9 @@ use sha2::{Digest, Sha256};
 
 use crate::attachments;
 use crate::config::{Config, SourceConfig, expand_tilde};
-use crate::model_pricing;
 use crate::persist::{
-    AttachmentInput, ExtraFile, SessionInput, SessionMetrics, TurnInput, load_file_signatures,
-    record_file_signature, write_session_tx,
+    AttachmentInput, ExtraFile, SessionInput, SessionMetrics, TurnInput, UsagePart,
+    load_file_signatures, record_file_signature, write_session_tx,
 };
 use crate::sources::{
     IngestCounts, ProgressCb, WatchedSource, attach_command, cleanup_snapshot, command_status,
@@ -93,7 +92,7 @@ fn read_session_metrics(
     let mut first_ts: Option<String> = None;
     let mut last_ts: Option<String> = None;
     let mut start_model: Option<String> = None;
-    let mut message_outputs: HashMap<Option<String>, i64> = HashMap::new();
+    let mut message_outputs = Vec::new();
     let mut msg_models: HashMap<String, usize> = HashMap::new();
     let mut shutdown: Option<Map<String, Value>> = None;
 
@@ -138,10 +137,12 @@ fn read_session_metrics(
                 if let Some(name) = &message_model {
                     *msg_models.entry(name.clone()).or_default() += 1;
                 }
-                if let Some(tokens) = data.get("outputTokens").and_then(Value::as_i64) {
-                    *message_outputs
-                        .entry(message_model.or_else(|| start_model.clone()))
-                        .or_default() += tokens;
+                if let Some(tokens) = data
+                    .get("outputTokens")
+                    .and_then(Value::as_i64)
+                    .filter(|count| *count > 0)
+                {
+                    message_outputs.push((message_model, start_model.clone(), tokens));
                 }
             }
             Some("session.shutdown") => {
@@ -151,9 +152,7 @@ fn read_session_metrics(
         }
     }
 
-    let mut inp = 0i64;
-    let mut outp = 0i64;
-    let mut cost = 0.0;
+    let mut parts = Vec::new();
     let mut premium: Option<f64> = None;
     let mut aiu: Option<f64> = None;
     let mut model = start_model;
@@ -164,22 +163,21 @@ fn read_session_metrics(
                 let Some(usage) = metrics.get("usage").and_then(Value::as_object) else {
                     continue;
                 };
-                let tokens = |field: &str| usage.get(field).and_then(Value::as_i64).unwrap_or(0);
-                let input = tokens("inputTokens");
-                let output = tokens("outputTokens");
-                inp += input;
-                outp += output;
-                cost += model_pricing::compute_cost(
-                    Some(name),
-                    cfg.pricing_file.as_deref(),
-                    input,
-                    output,
+                let tokens =
+                    |field: &str| usage.get(field).and_then(Value::as_i64).unwrap_or(0).max(0);
+                let part = UsagePart {
+                    model: super::named_model(name).map(String::from),
+                    input_tokens: tokens("inputTokens"),
+                    output_tokens: tokens("outputTokens"),
+                    ..Default::default()
+                };
+                parts.push(part.priced(
+                    cfg,
                     tokens("cacheReadTokens"),
                     tokens("cacheWriteTokens"),
                     true,
                     0,
-                    false,
-                );
+                ));
             }
             if model.is_none() {
                 model = mm.keys().next().cloned();
@@ -204,20 +202,17 @@ fn read_session_metrics(
             .max_by_key(|(_, c)| *c)
             .map(|(m, _)| m);
     }
-    if outp == 0 {
-        for (name, tokens) in message_outputs {
-            outp += tokens;
-            cost += model_pricing::compute_cost(
-                name.as_deref().or(model.as_deref()),
-                cfg.pricing_file.as_deref(),
-                0,
-                tokens,
-                0,
-                0,
-                true,
-                0,
-                false,
-            );
+    if parts.iter().all(|part| part.output_tokens == 0) {
+        for (name, selected, tokens) in message_outputs {
+            let resolved = name.as_deref().and_then(super::named_model);
+            let requested = selected.as_deref().and_then(super::named_model);
+            let part = UsagePart {
+                model: resolved.or(requested).map(String::from),
+                requested_only: resolved.is_none() && requested.is_some(),
+                output_tokens: tokens,
+                ..Default::default()
+            };
+            parts.push(part.priced(cfg, 0, 0, true, 0));
         }
     }
     let mut duration = ts_diff_seconds(first_ts.as_deref(), last_ts.as_deref());
@@ -228,16 +223,16 @@ fn read_session_metrics(
         duration = ts_diff_seconds(start_iso.as_deref(), Some(lt));
     }
 
-    Some(SessionMetrics {
-        duration_seconds: duration,
-        model,
-        input_tokens: Some(inp),
-        output_tokens: Some(outp),
-        premium_requests: premium,
-        aiu,
-        est_cost_usd: Some((cost * 10_000.0).round() / 10_000.0),
-        tokens_estimated: if inp == 0 && outp == 0 { 1 } else { 0 },
-    })
+    let mut metrics = SessionMetrics::from_usage(parts, duration);
+    if let Some(name) = model.as_deref().and_then(super::named_model) {
+        metrics.model = Some(name.to_owned());
+    }
+    if let [part] = metrics.usage.as_mut_slice() {
+        part.premium_requests = premium;
+    }
+    metrics.premium_requests = premium;
+    metrics.aiu = aiu;
+    Some(metrics)
 }
 
 fn artifact_root_from_state_root(session_id: &str, state_root: &Path) -> Option<PathBuf> {
@@ -806,6 +801,7 @@ fn hash_cli_session(
             metrics.aiu,
             metrics.duration_seconds,
             metrics.tokens_estimated,
+            metrics.usage,
         ])
         .to_string()
         .as_bytes(),
@@ -1302,6 +1298,13 @@ mod tests {
                 assert_eq!(metrics.input_tokens, Some(200_000));
                 assert_eq!(metrics.output_tokens, Some(10_000 * factor));
                 assert_eq!(metrics.est_cost_usd, Some(expected));
+                assert_eq!(metrics.usage.len(), 2);
+                assert!(
+                    metrics
+                        .usage
+                        .iter()
+                        .all(|part| part.input_tokens == 100_000)
+                );
             }
         }
     }

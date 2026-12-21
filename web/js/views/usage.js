@@ -14,9 +14,9 @@ import { doSearch } from "./list.js";
 import { syncFilterUI } from "../sidebar.js";
 
 const HINTS = {
-  cost: "Estimated from public model list prices and summed across every source. Sources that don't report token usage are approximated from text length, and local models count as free — treat this as a ballpark, not a bill.",
-  sessions: "Conversations included in these totals, counted across all sources.",
-  premium: "Premium (paid-model) requests counted against a plan's monthly allowance. Only sources that meter them contribute — see the badge for which; the rest report none.",
+  cost: "Source-reported costs plus estimates from token counts and the price table. Missing model rates use the default price. No cache discount is assumed without cache counts. This is not a bill.",
+  sessions: "Visible archive entries, including notes, uploads and memory records.",
+  premium: "Includes source-reported premium requests and Cursor replies with output tokens. Not a billing statement.",
   aiu: "AI Units — GitHub Copilot's metering unit for premium models (each request counts as its multiplier, e.g. 1×/3×). Only Copilot reports AIU, so this total reflects Copilot usage alone.",
   tokens: "Input and output tokens summed across all sources that report usage; estimated where exact counts aren't available.",
   time: "Total session wall-clock time. Some sources don't record duration, so those sessions aren't counted here — see the badge.",
@@ -152,7 +152,7 @@ function renderUsage(d) {
   }
   return `
     ${tiles(t)}
-    <p class="usage-caption">Spend and token figures are best-effort estimates — not every source reports usage, so totals can undercount. Hover ${icon("info", { size: 12 })} for details.</p>
+    ${usageCoverage(d)}
     ${insights(d)}
     <div class="usage-card uc-trend">
       <div class="uc-head">
@@ -169,10 +169,49 @@ function renderUsage(d) {
       <div id="uChartWrap" class="uc-wrap"></div>
     </div>
     <div class="usage-grid">
-      ${spendBarChart("By model", d.by_model || [], "model", { total: t.cost })}
+      ${spendBarChart("By model", modelRows(d), "model", { total: t.cost })}
       ${spendBarChart("By repository", d.by_repo || [], "repository", { drill: "repo", total: t.cost })}
       ${spendBarChart("By source", d.by_source || [], "source", { drill: "source", colorFor: (r) => srcColor(r.source), total: t.cost })}
     </div>`;
+}
+
+function modelRows(data) {
+  return (data.by_model || []).filter(row => row.model && row.model !== "(unknown)").map(row => {
+    const qualifier = row.requested_only ? " (requested)" : row.requested_sessions ? " (includes requested)" : "";
+    return { ...row, model: row.model + qualifier };
+  });
+}
+
+function usageCoverage(data) {
+  const coverage = data.coverage;
+  if (!coverage) return "";
+  const sessions = count => `${count.toLocaleString()} ${count === 1 ? "session" : "sessions"}`;
+  const money = value => esc(fmtCost(value));
+  const sources = data.unattributed_by_source || [];
+  const tokenTotal = coverage.measured_tokens + coverage.estimated_tokens;
+  const measured = tokenTotal ? coverage.measured_tokens / tokenTotal * 100 : 0;
+  const split = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+  return `<section class="usage-coverage" aria-labelledby="coverageTitle">
+    <header><h3 id="coverageTitle">Usage breakdown</h3><span>${sessions(coverage.llm_sessions)} with LLMs &middot; ${coverage.non_llm_records.toLocaleString()} non-LLM ${coverage.non_llm_records === 1 ? "record" : "records"}</span></header>
+    <div class="coverage-grid">
+      <div><h4>Token counts ${infoSpan(`${sessions(coverage.measured_sessions)} measured, ${sessions(coverage.estimated_sessions)} estimated, ${sessions(coverage.mixed_sessions)} mixed, ${sessions(coverage.unmetered_sessions)} without counts`)}</h4>
+        <dl>${split("Measured", coverage.measured_tokens.toLocaleString())}${split("Estimated", coverage.estimated_tokens.toLocaleString())}</dl>
+        ${tokenTotal ? `<div class="coverage-meter" aria-hidden="true"><span style="width:${measured}%"></span></div>` : ""}
+      </div>
+      <div><h4>Cost basis ${infoSpan("Calculated prices include reported prompt context. Without cache counters, Mark prices the input at the uncached rate.")}</h4>
+        <dl>${split("Source-reported", money(coverage.reported_cost))}${split("Calculated estimate", money(coverage.calculated_cost))}</dl>
+      </div>
+      <div><h4>Model attribution ${infoSpan("A requested model is a selection, not confirmation. Unattributed costs have no usable model ID. A session can include both.")}</h4>
+        <dl>${split(`Requested only <small>${sessions(coverage.requested_sessions)}</small>`, money(coverage.requested_cost))}
+          ${split(`Unattributed <small>${sessions(coverage.unattributed_sessions)}</small>`, money(coverage.unattributed_cost))}</dl>
+      </div>
+    </div>
+    ${sources.length ? `<details class="coverage-sources"><summary>Unattributed usage by source</summary>
+      <table><thead><tr><th>Source</th><th>Sessions</th><th>Tokens</th><th>Cost</th></tr></thead><tbody>${sources.map(row => {
+        const source = srcMeta(row.source);
+        return `<tr><th scope="row">${source.icon} ${esc(source.label)}</th><td>${row.sessions.toLocaleString()}</td><td>${fmtTokens(row.input_tokens + row.output_tokens)}</td><td>${money(row.cost)}</td></tr>`;
+      }).join("")}</tbody></table></details>` : ""}
+  </section>`;
 }
 
 function infoSpan(hint) {
@@ -202,8 +241,8 @@ function scopeChip(key) {
 
 function tiles(t) {
   const live = [
-    ["Total spend", fmtCost(t.cost || 0), "cost", HINTS.cost, ""],
-    ["Sessions", (t.sessions || 0).toLocaleString(), "sessions", HINTS.sessions, ""],
+    ["Usage cost", fmtCost(t.cost || 0), "cost", HINTS.cost, ""],
+    ["Archive records", (t.sessions || 0).toLocaleString(), "sessions", HINTS.sessions, ""],
     ["Premium requests", (t.premium || 0).toLocaleString(), "premium", HINTS.premium, "premium"],
   ].map(([key, val, metric, hint, scope]) => trendTile(key, val, metric, hint, scope));
   const stat = [
@@ -252,7 +291,7 @@ function insights(d) {
   if (topDay && topDay.cost > 0) {
     out.push(insight("flame", "Priciest day", fmtCost(topDay.cost), fullDay(parseDay(topDay.day))));
   }
-  const topModel = (d.by_model || [])[0];
+  const topModel = modelRows(d)[0];
   if (topModel) {
     out.push(insight("cpu", "Top model", topModel.model, `${fmtCost(topModel.cost)} · ${topModel.sessions} session${topModel.sessions === 1 ? "" : "s"}`));
   }
@@ -263,9 +302,10 @@ function insights(d) {
   const wd = busiestWeekday(_series);
   if (wd) out.push(insight("calendar", "Most active", wd.name, `${wd.sessions.toLocaleString()} sessions in total`));
 
-  if (t.sessions) {
-    const avgTok = Math.round(((t.input_tokens || 0) + (t.output_tokens || 0)) / t.sessions);
-    out.push(insight("gauge", "Avg / session", fmtCost(t.cost / t.sessions), `${fmtTokens(avgTok)} tokens each`));
+  const conversations = d.coverage?.llm_sessions ?? t.sessions;
+  if (conversations) {
+    const avgTok = Math.round(((t.input_tokens || 0) + (t.output_tokens || 0)) / conversations);
+    out.push(insight("gauge", "Avg / LLM session", fmtCost(t.cost / conversations), `${fmtTokens(avgTok)} tokens each`));
   }
   const burn = recentDailyAvg(_series.map((r) => r.cost));
   if (burn != null) out.push(insight("activity", "Recent daily avg", fmtCost(burn), "spend · last 30 days"));

@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::{CHUNK_OVERLAP_CHARS, Config, MAX_TAG_CHARS, SourceConfig};
 use crate::db::set_meta_conn;
-use crate::{embeddings, enrich};
+use crate::{embeddings, enrich, model_pricing};
 
 static BAD_CHARS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("[\x00-\x08\x0b\x0c\x0e-\x1f\u{fffd}]").unwrap());
@@ -35,6 +35,43 @@ pub struct TurnInput {
     pub code_blocks: Vec<CodeBlockInput>,
 }
 
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct UsagePart {
+    pub model: Option<String>,
+    pub requested_only: bool,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub input_estimated: bool,
+    pub output_estimated: bool,
+    pub cost_usd: f64,
+    pub cost_reported: bool,
+    pub premium_requests: Option<f64>,
+}
+
+impl UsagePart {
+    pub fn priced(
+        mut self,
+        cfg: &Config,
+        read: i64,
+        write: i64,
+        inclusive: bool,
+        write_1h: i64,
+    ) -> Self {
+        self.cost_usd = model_pricing::compute_cost(
+            self.model.as_deref(),
+            cfg.pricing_file.as_deref(),
+            self.input_tokens,
+            self.output_tokens,
+            read,
+            write,
+            inclusive,
+            write_1h,
+            false,
+        );
+        self
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SessionMetrics {
     pub duration_seconds: Option<f64>,
@@ -45,6 +82,35 @@ pub struct SessionMetrics {
     pub aiu: Option<f64>,
     pub est_cost_usd: Option<f64>,
     pub tokens_estimated: i64,
+    pub usage: Vec<UsagePart>,
+}
+
+impl SessionMetrics {
+    pub fn from_usage(usage: Vec<UsagePart>, duration_seconds: Option<f64>) -> Self {
+        let model = usage
+            .iter()
+            .rev()
+            .filter(|part| !part.requested_only)
+            .find_map(|part| part.model.clone())
+            .or_else(|| usage.iter().rev().find_map(|part| part.model.clone()));
+        let cost: f64 = usage.iter().map(|part| part.cost_usd).sum();
+        let premium: f64 = usage.iter().filter_map(|part| part.premium_requests).sum();
+        Self {
+            duration_seconds,
+            model,
+            input_tokens: Some(usage.iter().map(|part| part.input_tokens).sum()),
+            output_tokens: Some(usage.iter().map(|part| part.output_tokens).sum()),
+            premium_requests: (premium > 0.0).then_some(premium),
+            aiu: None,
+            est_cost_usd: Some((cost * 10_000.0).round() / 10_000.0),
+            tokens_estimated: i64::from(
+                usage
+                    .iter()
+                    .any(|part| part.input_estimated || part.output_estimated),
+            ),
+            usage,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -294,6 +360,7 @@ pub fn write_session_tx(conn: &Connection, cfg: &Config, session: &SessionInput)
 
         for table in [
             "turns",
+            "session_usage",
             "documents",
             "session_files",
             "session_refs",
@@ -370,6 +437,29 @@ pub fn write_session_tx(conn: &Connection, cfg: &Config, session: &SessionInput)
             session.content_hash,
         ],
     )?;
+
+    if !m.usage.is_empty() {
+        let mut insert = conn.prepare_cached(
+            "INSERT INTO session_usage (session_id, part_index, model, requested_only, \
+             input_tokens, output_tokens, input_estimated, output_estimated, cost_usd, \
+             cost_reported, premium_requests) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        )?;
+        for (index, part) in m.usage.iter().enumerate() {
+            insert.execute(params![
+                sid,
+                index as i64,
+                part.model,
+                part.requested_only,
+                part.input_tokens,
+                part.output_tokens,
+                part.input_estimated,
+                part.output_estimated,
+                part.cost_usd,
+                part.cost_reported,
+                part.premium_requests,
+            ])?;
+        }
+    }
 
     let mut user_pieces: Vec<(i64, String)> = Vec::new();
     let mut asst_pieces: Vec<(i64, String)> = Vec::new();

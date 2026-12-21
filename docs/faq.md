@@ -79,10 +79,17 @@ Switch the mode toggle to **Keyword** for FTS5/BM25 exact-term search. See
 ## Cost numbers
 
 **The costs look wrong.**
-They're **estimates** from public list prices and won't reflect your plan,
-discounts, or included quota. VS Code sessions (no token logs) use a text-based
-estimate, flagged as such. Override prices with `MARK_PRICING_FILE` — see
+Check **Usage breakdown** for source-reported costs, calculated estimates,
+measured tokens and text estimates. VS Code uses reported counters where
+available. The totals are not a bill for your plan. Override prices with
+`MARK_PRICING_FILE` — see
 [Usage & cost](usage-and-cost.md#customising-prices).
+
+**Why is some usage unattributed?**
+A source can report tokens or cost without identifying a model. Automatic
+selections and profile names are not evidence of the model that ran. Expand
+**Unattributed usage by source** to see which adapters contributed. See
+[Reading the breakdown](usage-and-cost.md#reading-the-breakdown).
 
 ## Ask
 

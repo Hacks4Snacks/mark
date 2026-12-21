@@ -10,15 +10,14 @@ use sha2::{Digest, Sha256};
 use crate::config::{
     Config, SourceConfig, cursor_global_db_paths, cursor_workspace_storage_roots, expand_tilde,
 };
-use crate::model_pricing;
 use crate::persist::{
-    SessionInput, SessionMetrics, TurnInput, load_file_signatures, record_file_signature,
-    write_session_tx,
+    SessionInput, SessionMetrics, TurnInput, UsagePart, load_file_signatures,
+    record_file_signature, write_session_tx,
 };
 use crate::sources::{
     IngestCounts, ProgressCb, WatchedSource, cleanup_snapshot, dedup_strings, derive_title,
-    epoch_ms_val_to_iso, estimate_metrics, extract_code_blocks, extract_urls, file_mtime_ns,
-    snapshot_sqlite, tool_trace, turns_duration, uri_to_path,
+    epoch_ms_val_to_iso, estimate_tokens, extract_code_blocks, extract_urls, file_mtime_ns,
+    recorded_model, snapshot_sqlite, tool_trace, turns_duration, uri_to_path,
 };
 
 const BUBBLE_USER: i64 = 1;
@@ -266,7 +265,11 @@ fn composer_turns(bubbles: &[Map<String, Value>]) -> Vec<TurnInput> {
     turns
 }
 
-fn composer_hash(data: &Map<String, Value>, headers: &[Value]) -> String {
+fn composer_hash(
+    data: &Map<String, Value>,
+    headers: &[Value],
+    bubbles: &[Map<String, Value>],
+) -> String {
     let last = headers
         .last()
         .and_then(|v| v.get("bubbleId"))
@@ -276,8 +279,20 @@ fn composer_hash(data: &Map<String, Value>, headers: &[Value]) -> String {
         .get("lastUpdatedAt")
         .map(|v| v.to_string())
         .unwrap_or_else(|| "None".into());
-    let sig = format!("{updated}:{}:{last}", headers.len());
-    hex::encode(Sha256::digest(sig.as_bytes()))
+    let mut digest = Sha256::new();
+    digest.update(format!("{updated}:{}:{last}", headers.len()));
+    digest.update(serde_json::to_vec(&data.get("modelConfig")).unwrap());
+    for bubble in bubbles {
+        digest.update(
+            serde_json::to_vec(&(
+                recorded_model(bubble),
+                bubble.get("tokenCount"),
+                bubble.get("isRefunded"),
+            ))
+            .unwrap(),
+        );
+    }
+    hex::encode(digest.finalize())
 }
 
 fn cursor_metrics(
@@ -286,66 +301,71 @@ fn cursor_metrics(
     bubbles: &[Map<String, Value>],
     turns: &[TurnInput],
 ) -> SessionMetrics {
-    let model = data
+    let configured = data
         .get("modelConfig")
-        .and_then(|mc| mc.get("modelName"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
-        .map(String::from);
-
-    let mut sum_in = 0i64;
-    let mut sum_out = 0i64;
-    let mut peak = 0i64;
-    let mut requests = 0i64;
-    for b in bubbles {
-        if b.get("isRefunded")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-        {
+        .and_then(Value::as_object)
+        .and_then(|config| {
+            recorded_model(config).or_else(|| {
+                let [choice] = config.get("selectedModels")?.as_array()?.as_slice() else {
+                    return None;
+                };
+                recorded_model(choice.as_object()?)
+            })
+        });
+    let mut usage = Vec::new();
+    let mut prompt = None;
+    for bubble in bubbles {
+        let kind = bubble.get("type").and_then(Value::as_i64);
+        let text = bubble
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if kind == Some(BUBBLE_USER) {
+            prompt = Some(text);
             continue;
         }
-        if let Some(tc) = b.get("tokenCount").and_then(|v| v.as_object()) {
-            let ti = tc.get("inputTokens").and_then(|v| v.as_i64()).unwrap_or(0);
-            let to = tc.get("outputTokens").and_then(|v| v.as_i64()).unwrap_or(0);
-            sum_in += ti;
-            sum_out += to;
-            peak = peak.max(ti);
-            if to > 0 {
-                requests += 1;
-            }
+        if kind != Some(BUBBLE_ASSISTANT) {
+            continue;
         }
+        let token = |field: &str| {
+            bubble.get("tokenCount")?[field]
+                .as_i64()
+                .filter(|count| *count >= 0)
+        };
+        let mut input = token("inputTokens");
+        let mut output = token("outputTokens");
+        if input.unwrap_or(0) == 0 && output.unwrap_or(0) == 0 {
+            if text.is_empty() {
+                continue;
+            }
+            input = None;
+            output = None;
+        }
+        let question = prompt.take().unwrap_or("");
+        if bubble.get("isRefunded").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let resolved = recorded_model(bubble);
+        let part = UsagePart {
+            model: resolved.or(configured).map(String::from),
+            requested_only: resolved.is_none() && configured.is_some(),
+            input_tokens: input.unwrap_or_else(|| estimate_tokens(question)),
+            output_tokens: output.unwrap_or_else(|| estimate_tokens(text)),
+            input_estimated: input.is_none(),
+            output_estimated: output.is_none(),
+            premium_requests: (output.unwrap_or(0) > 0).then_some(1.0),
+            ..Default::default()
+        };
+        usage.push(part.priced(
+            cfg,
+            token("cacheReadTokens").unwrap_or(0),
+            token("cacheWriteTokens").unwrap_or(0),
+            true,
+            0,
+        ));
     }
-    if sum_in == 0 && sum_out == 0 {
-        let mut m = estimate_metrics(cfg, turns);
-        m.model = model;
-        return m;
-    }
-    let cost = model_pricing::compute_cost(
-        model.as_deref(),
-        cfg.pricing_file.as_deref(),
-        sum_in,
-        sum_out,
-        (sum_in - peak).max(0),
-        peak,
-        true,
-        0,
-        true,
-    );
-    SessionMetrics {
-        duration_seconds: turns_duration(turns),
-        model,
-        input_tokens: Some(sum_in),
-        output_tokens: Some(sum_out),
-        premium_requests: if requests > 0 {
-            Some(requests as f64)
-        } else {
-            None
-        },
-        aiu: None,
-        est_cost_usd: Some(cost),
-        tokens_estimated: 0,
-    }
+    SessionMetrics::from_usage(usage, turns_duration(turns))
 }
 
 fn load_bubbles(
@@ -550,14 +570,14 @@ impl WatchedSource for CursorSource {
                     .and_then(|v| v.as_array())
                     .cloned()
                     .unwrap_or_default();
-                let content_hash = composer_hash(&data, &headers);
+                let bubbles = load_bubbles(&con, &composer_id, &data);
+                let content_hash = composer_hash(&data, &headers, &bubbles);
                 let sid = format!("cursor-{composer_id}");
                 let prior = existing.get(&sid);
                 if !rebuild && prior.is_some_and(|h| h == &content_hash) {
                     counts.skipped += 1;
                     continue;
                 }
-                let bubbles = load_bubbles(&con, &composer_id, &data);
                 let turns = composer_turns(&bubbles);
                 if turns.is_empty() {
                     continue;

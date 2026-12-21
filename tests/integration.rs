@@ -157,6 +157,134 @@ fn seed_vscode_fixture(root: &Path) {
     .unwrap();
 }
 
+#[test]
+fn vscode_replays_indexed_edits_on_the_correct_request() {
+    let tmp = tempdir().unwrap();
+    let cfg = Config::for_data_dir(tmp.path());
+    let path = tmp.path().join("stream.jsonl");
+    let records = [
+        json!({"kind":0,"v":{"requests":[]}}),
+        json!({"kind":2,"k":["requests"],"v":[{"requestId":"a","message":"First","response":[{"value":"Start "}]}]}),
+        json!({"kind":2,"k":["requests",0,"response"],"v":[{"value":"par"}]}),
+        json!({"kind":2,"k":["requests",0,"response"],"i":1,"v":[{"value":"partial"}]}),
+        json!({"kind":2,"k":["requests"],"v":[{"requestId":"b","message":"Second","response":[]}]}),
+        json!({"kind":2,"k":["requests",1,"response"],"v":[{"value":"Second answer"}]}),
+        json!({"kind":2,"k":["requests",0,"response"],"i":1,"v":[{"value":"final"},{"value":"obsolete"}]}),
+        json!({"kind":2,"k":["requests",0,"response"],"i":2}),
+        json!({"kind":1,"k":["requests",1,"response",0,"value"],"v":"Revised"}),
+        json!({"kind":2,"k":["requests",1,"contentReferences"],"v":[{"value":"Not an answer"}]}),
+        json!({"kind":2,"k":["requests",42,"response"],"v":[{"value":"Invalid"}]}),
+    ];
+    fs::write(
+        &path,
+        records
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    let session = mark::sources::vscode::parse_session(&cfg, &path, &HashMap::new()).unwrap();
+    assert_eq!(session.turns.len(), 2);
+    assert_eq!(session.turns[0].assistant_response, "Start final");
+    assert_eq!(session.turns[1].assistant_response, "Revised");
+    assert_eq!(session.metrics.output_tokens, Some(3));
+}
+
+#[test]
+fn vscode_prunes_removed_requests_and_counts_cached_input_once() {
+    let tmp = tempdir().unwrap();
+    let cfg = Config::for_data_dir(tmp.path());
+    let path = tmp.path().join("revision.jsonl");
+    let records = [
+        json!({"kind":0,"v":{"requests":[
+            {"requestId":"a","message":"Keep","modelId":"copilot/auto"},
+            {"requestId":"b","message":"Removed","modelId":"gpt-6.3-astra","promptTokens":1_000_000}
+        ]}}),
+        json!({"kind":2,"k":["requests"],"i":1}),
+        json!({"kind":2,"k":["requests",0,"response"],"v":[{"value":"Final answer"}]}),
+        json!({"kind":1,"k":["requests",0,"result"],"v":{"metadata":{"resolvedModel":"gpt-5.6","promptTokens":500000,"outputTokens":500}}}),
+        json!({"kind":1,"k":["requests",0,"result","metadata","promptTokens"],"v":100000}),
+        json!({"kind":1,"k":["requests",0,"result","metadata","cacheReadTokens"],"v":80000}),
+        json!({"kind":1,"k":["requests",0,"result","metadata","cacheWriteTokens"],"v":10000}),
+        json!({"kind":3,"k":["requests",0,"result","metadata","cacheWriteTokens"]}),
+        json!({"kind":1,"k":["requests",0,"result","metadata","outputTokens"],"v":1000}),
+        json!({"kind":2,"k":["requests",0,"response"],"i":-1,"v":[{"value":"Bad index"}]}),
+    ];
+    fs::write(
+        &path,
+        records
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    let session = mark::sources::vscode::parse_session(&cfg, &path, &HashMap::new()).unwrap();
+    assert_eq!(session.turns.len(), 1);
+    assert_eq!(session.turns[0].assistant_response, "Final answer");
+    assert_eq!(session.metrics.model.as_deref(), Some("gpt-5.6"));
+    assert_eq!(session.metrics.input_tokens, Some(100000));
+    assert_eq!(session.metrics.output_tokens, Some(1000));
+    assert_eq!(session.metrics.est_cost_usd, Some(0.17));
+}
+
+#[test]
+fn vscode_costs_final_request_counters_by_resolved_model() {
+    let tmp = tempdir().unwrap();
+    let cfg = Config::for_data_dir(tmp.path());
+    let path = tmp.path().join("billing.jsonl");
+    let records = [
+        json!({"kind":0,"v":{"requests":[
+            {"requestId":"a","message":"First","modelId":"copilot/auto","response":[{"value":"Answer"}]},
+            {"requestId":"b","message":"Second","modelId":"copilot/gpt-5.6","promptTokens":123,"response":[]}
+        ]}}),
+        json!({"kind":1,"k":["requests",0,"result"],"v":{"metadata":{"outputTokens":2000}}}),
+        json!({"kind":1,"k":["requests",0,"result"],"v":{"metadata":{"resolvedModel":"gpt-6-luna","promptTokens":100000,"outputTokens":0}}}),
+        json!({"kind":1,"k":["requests",1,"result"],"v":{"metadata":{"resolvedModel":"gpt-6.3-astra","promptTokens":100000,"outputTokens":0}}}),
+    ];
+    fs::write(
+        &path,
+        records
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    let session = mark::sources::vscode::parse_session(&cfg, &path, &HashMap::new()).unwrap();
+    assert_eq!(session.metrics.est_cost_usd, Some(0.81));
+    assert_eq!(session.metrics.input_tokens, Some(200_000));
+    assert_eq!(session.metrics.output_tokens, Some(0));
+    assert_eq!(session.metrics.tokens_estimated, 0);
+    assert_eq!(session.metrics.usage.len(), 2);
+    assert_eq!(
+        session.metrics.usage[0].model.as_deref(),
+        Some("gpt-6-luna")
+    );
+    assert_eq!(
+        session.metrics.usage[1].model.as_deref(),
+        Some("gpt-6.3-astra")
+    );
+    assert!(!session.metrics.usage[1].requested_only);
+
+    let legacy = tmp.path().join("billing.json");
+    fs::write(&legacy, json!({"requests":[
+        {"message":"abcd","modelId":"copilot/gpt-5.6","promptTokens":100000,"response":[{"value":"abcd"}]},
+        {"message":"abcd","modelId":"copilot/auto","response":[{"value":"abcdefgh"}]}
+    ]}).to_string()).unwrap();
+    let metrics = mark::sources::vscode::parse_session(&cfg, &legacy, &HashMap::new())
+        .unwrap()
+        .metrics;
+    assert_eq!(metrics.input_tokens, Some(100001));
+    assert_eq!(metrics.output_tokens, Some(3));
+    assert_eq!(metrics.tokens_estimated, 1);
+    assert_eq!(metrics.model.as_deref(), Some("gpt-5.6"));
+    assert!(metrics.usage[0].requested_only && metrics.usage[0].output_estimated);
+    assert_eq!(metrics.usage[1].model, None);
+    assert_eq!(metrics.est_cost_usd, Some(0.5001));
+}
+
 fn seed_claude_code_fixture(root: &Path) {
     let proj = root.join("encoded-project");
     fs::create_dir_all(&proj).unwrap();
@@ -298,6 +426,196 @@ fn seed_cursor_fixture(root: &Path) -> std::path::PathBuf {
     )
     .unwrap();
     db_path
+}
+
+#[tokio::test]
+async fn usage_separates_measurement_attribution_and_non_llm_records() {
+    let tmp = tempdir().unwrap();
+    let mut cfg = Config::for_data_dir(tmp.path());
+    disable_all_sources(&mut cfg);
+    cfg.source_overrides
+        .get_mut("copilot_memory")
+        .unwrap()
+        .enabled = true;
+    let state = AppState::new(cfg).unwrap();
+    state.db.conn().unwrap().execute_batch(
+        "INSERT INTO sessions(id,source,model,input_tokens,output_tokens,est_cost_usd,tokens_estimated,hidden) VALUES
+          ('split','example','gpt-6.3-astra',200000,0,0.81,0,0),
+          ('partial','example','gpt-5.6',100000,1000,0.53,1,0),
+          ('legacy','grok',NULL,200,300,0.01,1,0),
+          ('unidentified','agent',NULL,400,500,0.15,0,0),
+          ('memory','copilot_memory',NULL,0,0,0,0,0),
+          ('doc','upload',NULL,NULL,NULL,NULL,0,0),
+          ('disabled','cursor',NULL,1000,1000,100,0,0),
+          ('private','example',NULL,1000,1000,100,0,1);
+         INSERT INTO session_usage VALUES
+          ('split',0,'gpt-6-luna',0,100000,0,0,0,0.01,0,NULL),
+          ('split',1,'gpt-6.3-astra',0,50000,0,0,0,0.40,0,NULL),
+          ('split',2,'gpt-6.3-astra',0,50000,0,0,0,0.40,0,NULL),
+          ('partial',0,'gpt-5.6',1,100000,1000,0,1,0.53,0,NULL),
+          ('unidentified',0,NULL,0,400,500,0,0,0.15,1,NULL);"
+    ).unwrap();
+    let app = build_router(state.clone());
+    let (status, usage) = send_json(&app, "GET", "/api/usage", None).await;
+    assert_eq!(status, StatusCode::OK, "{usage}");
+    assert_eq!(usage["totals"]["sessions"], 6);
+    assert_eq!(usage["totals"]["cost"], 1.5);
+    assert_eq!(
+        usage["coverage"],
+        json!({
+            "llm_sessions":4,"non_llm_records":2,"measured_sessions":2,"mixed_sessions":1,
+            "estimated_sessions":1,"unmetered_sessions":0,"measured_tokens":300900,"estimated_tokens":1500,
+            "unattributed_sessions":2,"unattributed_cost":0.16,"requested_sessions":1,"requested_cost":0.53,
+            "reported_cost":0.15,"calculated_cost":1.35
+        })
+    );
+    let models = usage["by_model"].as_array().unwrap();
+    assert_eq!(models.len(), 3);
+    assert_eq!(models[0]["model"], "gpt-6.3-astra");
+    assert_eq!(models[0]["cost"], 0.80);
+    assert_eq!(models[0]["sessions"], 1);
+    assert_eq!(models[1]["requested_only"], true);
+    assert_eq!(models[2]["model"], "gpt-6-luna");
+    assert_eq!(usage["unattributed_by_source"][0]["source"], "agent");
+    state
+        .db
+        .conn()
+        .unwrap()
+        .execute("DELETE FROM sessions WHERE id='split'", [])
+        .unwrap();
+    let remaining: i64 = state
+        .db
+        .conn()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM session_usage", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(remaining, 2);
+}
+
+#[tokio::test]
+async fn cline_uses_request_models_and_preserves_reported_costs() {
+    let tmp = tempdir().unwrap();
+    seed_cline_fixture(tmp.path());
+    let task = tmp
+        .path()
+        .join("saoudrizwan.claude-dev/tasks/1760000500000");
+    let mut cfg = Config::for_data_dir(tmp.path().join("archive"));
+    disable_all_sources(&mut cfg);
+    let mut source = SourceConfig::new("cline");
+    source.roots.push(tmp.path().to_owned());
+    cfg.source_overrides.insert(source.key.clone(), source);
+    let state = AppState::new(cfg).unwrap();
+    let session = || {
+        state
+            .search
+            .get_session("cline-1760000500000", 0, None, None, None)
+            .unwrap()
+            .unwrap()
+    };
+    state.ingest.ingest_all(false, false, None).unwrap();
+    assert_eq!(session()["model"], Value::Null);
+    assert_eq!(session()["est_cost_usd"], 0.02);
+    let requests = json!([
+        {"say":"api_req_started","modelInfo":{"modelId":"openai/gpt-6-luna"},"text":json!({"tokensIn":100000}).to_string()},
+        {"say":"api_req_started","text":json!({"modelId":"gpt-6.3-astra","tokensIn":100000}).to_string()}
+    ]);
+    fs::write(task.join("ui_messages.json"), requests.to_string()).unwrap();
+    fs::write(
+        task.join("history_item.json"),
+        json!({"apiConfigName":"Work profile","tokensIn":200000}).to_string(),
+    )
+    .unwrap();
+    state.ingest.ingest_all(false, false, None).unwrap();
+    assert_eq!(session()["est_cost_usd"], 0.81);
+    assert_eq!(session()["input_tokens"], 200000);
+    fs::write(
+        task.join("history_item.json"),
+        json!({"tokensIn":200000,"totalCost":0.42}).to_string(),
+    )
+    .unwrap();
+    state.ingest.ingest_all(false, false, None).unwrap();
+    assert_eq!(session()["est_cost_usd"], 0.42);
+    assert_eq!(session()["model"], Value::Null);
+    let mut partial = requests;
+    partial[1]["text"] = json!({"modelId":"auto","tokensIn":100000})
+        .to_string()
+        .into();
+    fs::write(task.join("ui_messages.json"), partial.to_string()).unwrap();
+    fs::write(
+        task.join("history_item.json"),
+        json!({"tokensIn":200000}).to_string(),
+    )
+    .unwrap();
+    state.ingest.ingest_all(false, false, None).unwrap();
+    let app = build_router(state);
+    let (_, usage) = send_json(&app, "GET", "/api/usage", None).await;
+    assert_eq!(usage["totals"]["cost"], 0.31);
+    assert_eq!(usage["coverage"]["unattributed_cost"], 0.30);
+    assert_eq!(usage["by_model"][0]["cost"], 0.01);
+}
+
+#[tokio::test]
+async fn cursor_reprices_reply_metadata_without_changing_the_composer() {
+    let tmp = tempdir().unwrap();
+    let store = seed_cursor_fixture(tmp.path());
+    let conn = Connection::open(&store).unwrap();
+    let update = |model: &str, refunded: bool| {
+        let bubble = json!({"type":2, "text":"Answer", "modelInfo":{"modelName":model},
+            "isRefunded":refunded, "tokenCount":{"inputTokens":100000,"outputTokens":1000}});
+        conn.execute(
+            "UPDATE cursorDiskKV SET value=? WHERE key='bubbleId:comp-1:b2'",
+            [bubble.to_string()],
+        )
+        .unwrap();
+    };
+    let mut cfg = Config::for_data_dir(tmp.path().join("archive"));
+    disable_all_sources(&mut cfg);
+    let mut source = SourceConfig::new("cursor");
+    source.roots.push(store);
+    cfg.source_overrides.insert(source.key.clone(), source);
+    let state = AppState::new(cfg).unwrap();
+    for (model, refunded, cost) in [
+        ("gpt-6-luna", false, 0.0105),
+        ("gpt-6.3-astra", false, 0.84),
+        ("gpt-6.3-astra", true, 0.0),
+    ] {
+        update(model, refunded);
+        state.ingest.ingest_all(false, false, None).unwrap();
+        let row = state
+            .search
+            .get_session("cursor-comp-1", 0, None, None, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(row["est_cost_usd"], cost, "{model}");
+        if !refunded {
+            assert_eq!(row["model"], model);
+            assert_eq!(row["premium_requests"], 1.0);
+        }
+    }
+    let mixed = json!({"composerId":"comp-1", "modelConfig":{"modelName":"default"}, "conversation":[
+        {"type":1,"text":"First"},
+        {"type":2,"text":"Response","modelInfo":{"modelName":"gpt-6-luna"},"tokenCount":{"inputTokens":100000,"outputTokens":0}},
+        {"type":1,"text":"abcd"},
+        {"type":2,"text":"abcdefghijkl","modelInfo":{"modelName":"gpt-6.3-astra"}},
+        {"type":1,"text":"Refunded"},
+        {"type":2,"text":"Do not charge","isRefunded":true}
+    ]});
+    conn.execute(
+        "UPDATE cursorDiskKV SET value=? WHERE key='composerData:comp-1'",
+        [mixed.to_string()],
+    )
+    .unwrap();
+    state.ingest.ingest_all(false, false, None).unwrap();
+    let row = state
+        .search
+        .get_session("cursor-comp-1", 0, None, None, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row["input_tokens"], 100001);
+    assert_eq!(row["output_tokens"], 3);
+    assert_eq!(row["tokens_estimated"], 1);
+    assert_eq!(row["est_cost_usd"], 0.0101);
+    assert!(row["premium_requests"].is_null());
 }
 
 #[tokio::test]
@@ -812,6 +1130,16 @@ async fn late_cli_events_refresh_usage_and_outcome_without_new_turns() {
     assert_eq!(updated["updated"], 1, "{updated}");
     let (_, usage) = send_json(&app, "GET", "/api/usage", None).await;
     assert_eq!(usage["totals"]["cost"], 0.81);
+    assert_eq!(usage["by_model"][0]["model"], "gpt-6.3-astra");
+    assert_eq!(usage["by_model"][0]["cost"], 0.80);
+    assert_eq!(usage["by_model"][1]["cost"], 0.01);
+    let (_, detail) = send_json(&app, "GET", "/api/sessions/cli-sess-1", None).await;
+    let parts = detail["usage_by_model"].as_array().unwrap();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0]["model"], "gpt-6.3-astra");
+    assert_eq!(parts[0]["cost"], 0.80);
+    assert_eq!(parts[1]["cost"], 0.01);
+    assert_eq!(parts[1]["estimated_tokens"], 0);
 }
 
 #[tokio::test]
@@ -1232,7 +1560,7 @@ async fn refreshes_legacy_watched_rows_once_without_losing_pins_or_tags() {
         SourceConfig {
             key: "vscode".into(),
             enabled: true,
-            roots: vec![root],
+            roots: vec![root.clone()],
             ..SourceConfig::new("vscode")
         },
     );
@@ -1243,7 +1571,8 @@ async fn refreshes_legacy_watched_rows_once_without_losing_pins_or_tags() {
         .conn()
         .unwrap()
         .execute_batch(
-            "DELETE FROM meta WHERE key = 'import_version:vscode';
+            "UPDATE meta SET value = '2' WHERE key = 'import_version:vscode';
+            DROP TABLE session_usage;
          ALTER TABLE code_blocks DROP COLUMN command_status;
          PRAGMA user_version = 13;
          UPDATE sessions SET repository = 'my-rust-repo', hidden = 1 WHERE id = 'vs-sess-1';
@@ -1274,6 +1603,35 @@ async fn refreshes_legacy_watched_rows_once_without_losing_pins_or_tags() {
     let incremental = state.ingest.ingest_all(false, false, None).unwrap();
     assert_eq!(incremental["updated"], 0);
     assert_eq!(incremental["sources"]["vscode"]["status"], "unchanged");
+    let counts =
+        || {
+            state.db.conn().unwrap().query_row(
+        "SELECT COUNT(*), SUM(input_estimated), SUM(output_estimated) FROM session_usage",
+        [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)),
+    ).unwrap()
+        };
+    assert_eq!(counts(), (3, 3, 3));
+    state.ingest.ingest_all(true, false, None).unwrap();
+    assert_eq!(counts(), (3, 3, 3));
+    let old = state
+        .search
+        .get_session("vs-sess-2", 0, None, None, None)
+        .unwrap()
+        .unwrap();
+    fs::write(
+        root.join("ws-demo-1/chatSessions/vs-sess-2.jsonl"),
+        json!({"kind":0,"v":{"sessionId":"vs-sess-2","requests":[]}}).to_string(),
+    )
+    .unwrap();
+    state.ingest.ingest_all(false, false, None).unwrap();
+    let retained = state
+        .search
+        .get_session("vs-sess-2", 0, None, None, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained["turns"], old["turns"]);
+    assert_eq!(retained["est_cost_usd"], old["est_cost_usd"]);
+    assert_eq!(counts(), (3, 3, 3));
 }
 
 #[tokio::test]

@@ -11,10 +11,9 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::config::{Config, SourceConfig, claude_projects_roots};
-use crate::model_pricing;
 use crate::persist::{
-    SessionInput, SessionMetrics, TurnInput, load_file_signatures, record_file_signature,
-    write_session_tx,
+    SessionInput, SessionMetrics, TurnInput, UsagePart, load_file_signatures,
+    record_file_signature, write_session_tx,
 };
 use crate::sources::{
     IngestCounts, ProgressCb, WatchedSource, dedup_strings, derive_title, estimate_tokens,
@@ -254,10 +253,8 @@ fn session_metrics(
     events: &[Map<String, Value>],
     turns: &[TurnInput],
 ) -> SessionMetrics {
-    let mut inp = 0i64;
-    let mut outp = 0i64;
     let mut model_counts: HashMap<String, usize> = HashMap::new();
-    let mut usage_by_model: HashMap<Option<String>, [i64; 5]> = HashMap::new();
+    let mut parts = Vec::new();
 
     for ev in events {
         if ev.get("type").and_then(|v| v.as_str()) != Some("assistant") {
@@ -266,11 +263,7 @@ fn session_metrics(
         let Some(msg) = ev.get("message").and_then(|v| v.as_object()) else {
             continue;
         };
-        let event_model = msg
-            .get("model")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty() && *s != "<synthetic>")
-            .map(String::from);
+        let event_model = msg.get("model").and_then(super::model_id).map(String::from);
         if let Some(ref em) = event_model {
             *model_counts.entry(em.clone()).or_insert(0) += 1;
         }
@@ -296,59 +289,49 @@ fn session_metrics(
                 .and_then(|v| v.get("ephemeral_1h_input_tokens"))
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0);
-            let totals = usage_by_model.entry(event_model).or_insert([0; 5]);
-            totals[0] += u_in;
-            totals[1] += u_out;
-            totals[2] += u_read;
-            totals[3] += u_write;
-            totals[4] += u_write_1h;
-            inp += u_in;
-            outp += u_out;
+            if [u_in, u_out, u_read, u_write, u_write_1h]
+                .iter()
+                .any(|count| *count > 0)
+            {
+                let part = UsagePart {
+                    model: event_model,
+                    input_tokens: u_in.max(0),
+                    output_tokens: u_out.max(0),
+                    ..Default::default()
+                };
+                parts.push(part.priced(
+                    cfg,
+                    u_read,
+                    (u_write - u_write_1h).max(0),
+                    false,
+                    u_write_1h,
+                ));
+            }
         }
     }
 
+    let single_model = model_counts.len() == 1;
     let model = model_counts
         .into_iter()
-        .max_by_key(|(_, c)| *c)
+        .max_by(|left, right| left.1.cmp(&right.1).then_with(|| left.0.cmp(&right.0)))
         .map(|(m, _)| m);
-    let estimated = inp == 0 && outp == 0;
-    let cost = if estimated {
-        inp = turns.iter().map(|t| estimate_tokens(&t.user_message)).sum();
-        outp = turns
-            .iter()
-            .map(|t| estimate_tokens(&t.assistant_response))
-            .sum();
-        model_pricing::compute_cost(
-            model.as_deref(),
-            cfg.pricing_file.as_deref(),
-            inp,
-            outp,
-            0,
-            0,
-            true,
-            0,
-            true,
-        )
-    } else {
-        let sum: f64 = usage_by_model
-            .iter()
-            .map(|(um, totals)| {
-                let m = um.as_deref().or(model.as_deref());
-                model_pricing::compute_cost(
-                    m,
-                    cfg.pricing_file.as_deref(),
-                    totals[0],
-                    totals[1],
-                    totals[2],
-                    (totals[3] - totals[4]).max(0),
-                    false,
-                    totals[4],
-                    false,
-                )
-            })
-            .sum();
-        (sum * 10_000.0).round() / 10_000.0
-    };
+    if parts.is_empty() {
+        let part = UsagePart {
+            model: if single_model { model.clone() } else { None },
+            input_tokens: turns
+                .iter()
+                .map(|turn| estimate_tokens(&turn.user_message))
+                .sum(),
+            output_tokens: turns
+                .iter()
+                .map(|turn| estimate_tokens(&turn.assistant_response))
+                .sum(),
+            input_estimated: true,
+            output_estimated: true,
+            ..Default::default()
+        };
+        parts.push(part.priced(cfg, 0, 0, true, 0));
+    }
 
     let stamps: Vec<&str> = turns
         .iter()
@@ -360,16 +343,9 @@ fn session_metrics(
         None
     };
 
-    SessionMetrics {
-        duration_seconds: duration,
-        model,
-        input_tokens: Some(inp),
-        output_tokens: Some(outp),
-        premium_requests: None,
-        aiu: None,
-        est_cost_usd: Some(cost),
-        tokens_estimated: if estimated { 1 } else { 0 },
-    }
+    let mut metrics = SessionMetrics::from_usage(parts, duration);
+    metrics.model = model;
+    metrics
 }
 
 fn bounds(stamps: &[String]) -> (Option<String>, Option<String>) {

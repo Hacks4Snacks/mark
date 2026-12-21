@@ -30,13 +30,14 @@ checks exposed the gaps below. Search tests used `builtin-hash`, with Ask
 reranking disabled. Transformer relevance and Ollama generation were not
 benchmarked. Reproduce with synthetic data, not a personal archive.
 
-**Trust validation, 2026-12-20:** All 13 issues passed on synthetic data: two
-critical, five high and six medium. `make qa` passed with and without default
-features (13 unit and 9 integration tests per build). All four tests in
+**Trust validation, 2026-12-20:** All 18 issues passed on synthetic data: four
+critical, eight high and six medium. FIX-14 through FIX-18 address the follow-up
+usage investigation. `make qa` passed with and without default features
+(13 unit and 15 integration tests per build). All five tests in
 `node --test tests/search-list.test.mjs` and the pricing registry check passed.
 Browser, HTTP and stdio MCP checks used isolated archives. The BGE checks below
 are fixture results, not a general relevance benchmark. The
-[upgrade test](../tests/integration.rs#L1224) covers the one-time refresh,
+[upgrade test](../tests/integration.rs#L1552) covers the one-time refresh,
 including hidden status, manual tags and pins.
 
 ### Critical
@@ -50,7 +51,7 @@ including hidden status, manual tags and pins.
   **Verified:** Zero results and Find citations with `builtin-hash` and local
   BGE. The login paraphrase still found the OAuth session. MCP reported no
   conversations for the absent term and labeled relative rank on a match.
-  [Search and Find tests](../tests/integration.rs#L441) / [BGE scores](../src/search.rs#L1814) / [Relevance filter](../src/search.rs#L300)
+  [Search and Find tests](../tests/integration.rs#L759) / [BGE scores](../src/search.rs#L1814) / [Relevance filter](../src/search.rs#L300)
 - [x] **FIX-02: Keep unrelated sessions out of smart collections.** Only one
   session contained `clockskewguard`, but its hybrid collection included six.
   Require relevance before applying the cap. Preview actual membership and
@@ -59,7 +60,17 @@ including hidden status, manual tags and pins.
   [configured default](../src/config.rs#L21) of 2,000.
   **Verified:** One match before overrides. After a pin and exclusion the
   preview, saved member, $1.25 total and scoped Ask agreed. Empty and capped
-  previews also passed. [Membership test](../tests/integration.rs#L1089) / [Shared resolver](../src/collections.rs#L275)
+  previews also passed. [Membership test](../tests/integration.rs#L1417) / [Shared resolver](../src/collections.rs#L275)
+- [x] **FIX-14: Replay VS Code incremental edits.** Appending replacement
+  snapshots duplicated text and attached updates to the wrong request.
+  **Verified:** The final response replaces partial versions, unrelated arrays
+  stay out of the answer, and truncated requests do not contribute tokens.
+  [Replay regression](../tests/integration.rs#L161) / [Removals and cache counts](../tests/integration.rs#L195)
+- [x] **FIX-15: Read VS Code models and token counters.** The adapter always
+  estimated both counts and discarded model IDs.
+  **Verified:** Resolved IDs override requested IDs. Final counters replace
+  prior values, zero is preserved and only missing counters are estimated.
+  [JSON and JSONL fixtures](../tests/integration.rs#L233)
 
 ### High
 
@@ -68,13 +79,13 @@ including hidden status, manual tags and pins.
   of $0.81. Price each model's usage before summing. Changing the final model
   must not change the total. Test cache reads and writes as well.
   **Verified:** $0.81 uncached and $0.7263 with cache and output tokens,
-  independent of the final model. [Per-model test](../src/sources/copilot_cli.rs#L1283) / [Late shutdown test](../tests/integration.rs#L777)
+  independent of the final model. [Per-model test](../src/sources/copilot_cli.rs#L1279) / [Late shutdown test](../tests/integration.rs#L1095)
 - [x] **FIX-04: Honor pricing aliases at runtime.** `gpt-5.6` cost $0.125 for
   100,000 uncached input tokens instead of $0.50 at the reviewed rates. Resolve
   normalized aliases before broader family fallbacks. Test alias/canonical
   parity, more specific variants, unknown IDs and custom pricing overrides.
   **Verified:** `gpt-5.6` now costs $0.50 on this fixture; Luna keeps its
-  specific rate. [Aliases, fallbacks and custom tables](../src/model_pricing.rs#L214)
+  specific rate. [Aliases, fallbacks and custom tables](../src/model_pricing.rs#L213)
 - [x] **FIX-05: Prevent stale results while typing.** Delay a search for
   `clockskewguard`, then search for `Stylesheet`. The older response replaced
   the results under the newer heading. Only the latest request may update
@@ -88,14 +99,30 @@ including hidden status, manual tags and pins.
   fenced block or run a command during indexing.
   **Verified:** The Library displayed all four outcomes and opened the
   successful command's original turn. Missing and conflicting results stayed
-  unknown. [Provenance tests](../tests/integration.rs#L595) / [Command outcomes](library.md#command-outcomes)
+  unknown. [Provenance tests](../tests/integration.rs#L913) / [Command outcomes](library.md#command-outcomes)
 - [x] **FIX-07: Preserve repository identity.** `north/core` and `south/core`
   became one `core` facet, and equal titles collapsed into one card. Retain
   qualified identities, fall back to a local path when needed, and verify
   separate filters, grouping, collections and cost totals for both projects.
   **Verified:** Two facets and cards, distinct collection totals ($0.50 and
   $0.80), and no merged matches for an ambiguous short name.
-  [Repository test](../tests/integration.rs#L855) / [Result grouping](../web/js/views/list.js#L96)
+  [Repository test](../tests/integration.rs#L1183) / [Result grouping](../web/js/views/list.js#L96)
+- [x] **FIX-16: Preserve multi-model pricing.** Session totals previously
+  appeared under one display model even when usage could be split.
+  **Verified:** A $0.81 session contributes $0.01 and $0.80 to its two models
+  in both Usage and session detail. Rebuilding does not duplicate records.
+  [Model split](../tests/integration.rs#L1137) / [Usage aggregation](../src/repositories/usage.rs#L52)
+- [x] **FIX-17: Recover Cursor and Cline-family attribution.** Read explicit
+  reply and request metadata without treating profile names as model IDs.
+  **Verified:** Metadata-only edits refresh costs, refunds are excluded,
+  reported totals win and ambiguous amounts stay unattributed.
+  [Cline-family test](../tests/integration.rs#L496) / [Cursor test](../tests/integration.rs#L558)
+- [x] **FIX-18: Explain usage coverage.** Unknown models previously combined
+  conversations, memory records and uploads.
+  **Verified:** The dashboard separates measured and estimated tokens, reported
+  and calculated costs, requested-only and unattributed usage, and non-LLM
+  records. The source table and trends worked at 320, 390, 716 and 1440px.
+  [API regression](../tests/integration.rs#L432) / [UI regression](../tests/search-list.test.mjs#L127)
 
 ### Medium
 
@@ -105,19 +132,19 @@ including hidden status, manual tags and pins.
   its pins intact; renaming alone must preserve the rule.
   **Verified:** Rename preserved the rule. After Clear, Save and a browser
   reload, only the pinned OAuth session remained and the description was empty.
-  [PATCH test](../tests/integration.rs#L1201) / [Nullable fields](../src/api/collections.rs#L34)
+  [PATCH test](../tests/integration.rs#L1529) / [Nullable fields](../src/api/collections.rs#L34)
 - [x] **FIX-09: Restore Show hidden only.** The browser sent `hidden=1` (HTTP
   400), while `hidden=true` worked. Cover hide, list and unhide through the UI,
-  not just the [API test](../tests/integration.rs#L700).
+  not just the [API test](../tests/integration.rs#L1018).
   **Verified:** Hide removed the card on Back. Hidden-only returned HTTP 200
   with one session; Unhide restored all six. Unhide also worked on an expanded
-  duplicate. [Hidden-only regression](../tests/search-list.test.mjs#L68)
+  duplicate. [Hidden-only regression](../tests/search-list.test.mjs#L69)
 - [x] **FIX-10: Respect the Ask setting in empty states.** With Ask disabled,
   the first-run button was visible but did nothing. Check both the first-run
   and no-results screens with Ask on and off.
   **Verified:** Both actions stayed hidden when disabled and opened Ask when
   enabled, including after a delayed status response.
-  [Empty-state regression](../tests/search-list.test.mjs#L84)
+  [Empty-state regression](../tests/search-list.test.mjs#L85)
 - [x] **FIX-11: Put results first in narrow windows.** With six sessions, the
   first result started at 136px on a 1440px-wide screen, 705px at 880px,
   756px at 716px and 1,129px at 390px. Search modes disappeared below 921px.
@@ -126,13 +153,13 @@ including hidden status, manual tags and pins.
   **Verified:** With six sessions, the first card started at 260px (390x820),
   223px (716x851) and 135px (1440x900). All three modes worked, the whole
   first card fit and there was no horizontal overflow. Topic filtering and
-  Escape to collapse passed. [Responsive layout](../web/styles.css#L880)
+  Escape to collapse passed. [Responsive layout](../web/styles.css#L907)
 - [x] **FIX-12: Report event-only Copilot sources accurately.** Sources reported
   `missing` despite indexing two event logs without a session-store database.
   Show database and event-directory health separately and report usable inputs.
   **Verified:** Sources showed Scanned, two sessions, database missing and
   event directory present. Also checked database only, both, neither and an
-  empty log. [Configured inputs](../tests/integration.rs#L818) / [Event-only scan](../tests/integration.rs#L891)
+  empty log. [Configured inputs](../tests/integration.rs#L1146) / [Event-only scan](../tests/integration.rs#L1219)
 - [x] **FIX-13: Make the sort label match the results.** A nonempty keyword
   query for `deploy` put an older hit ahead of a newer one under Most recent.
   Offer explicit Relevance and Most recent modes. Apply the selected ordering
@@ -140,7 +167,7 @@ including hidden status, manual tags and pins.
   **Verified:** Relevance placed Deploy history first and Most recent placed
   Release notes first. With 65 hits, all five sorts kept the first 50 in
   place after Load more, with no duplicates.
-  [Page ordering](../tests/integration.rs#L974) / [Selector regression](../tests/search-list.test.mjs#L99)
+  [Page ordering](../tests/integration.rs#L1302) / [Selector regression](../tests/search-list.test.mjs#L100)
 
 ## Feature proposals
 
@@ -155,7 +182,7 @@ before any new agent integration ships.
   `after:`, `cost:`, `has:`, `is:verified` and `language:` filters. Show why
   each result matched, multiple passages, and shareable filter URLs. A file
   recorded only in `session_files`, such as the fixture's `src/skew_policy.rs`,
-  must lead back to the session. [Search scope](../src/api/search.rs#L12) / [File records](../src/db/schema.rs#L85)
+  must lead back to the session. [Search scope](../src/api/search.rs#L12) / [File records](../src/db/schema.rs#L100)
 - [ ] **FEAT-02: Surface verified solutions (P0, medium).** A verified answer
   titled `Chronorescue` was found in the Library but not by global keyword
   search, the palette or MCP. Show verified matches with prerequisites, source
@@ -200,12 +227,12 @@ mark handoff --session <id> --format markdown
   work, open tasks, decisions, frequently changed files, solutions, cost and
   activity by project. Preserve branch and worktree context where available.
   Allow manual association of notes and imported conversations.
-- [ ] **FEAT-08: Cost intelligence (P1, medium).** Build on FIX-03 and FIX-04.
-  Keep a per-model ledger with cache counts, pricing revision and measurement
-  source. Separate reported charges from estimates. Offer cache savings,
+- [ ] **FEAT-08: Cost intelligence (P1, medium).** Build on the per-model
+  breakdown in FIX-16 through FIX-18 by retaining cache counts, pricing
+  revisions and historical estimates. Offer cache savings,
   budgets, expensive sessions, repeated failures, model comparisons and
   optional repricing without overwriting the original estimate.
-  [Usage aggregation](../src/repositories/usage.rs#L17) / [Usage dashboard](../web/js/views/usage.js#L148)
+  [Usage aggregation](../src/repositories/usage.rs#L52) / [Usage dashboard](../web/js/views/usage.js#L148)
 - [ ] **FEAT-09: Developer journal (P1, medium).** Produce daily and weekly
   Markdown summaries of completed work, decisions, affected repositories and
   unresolved issues for standups and PRs. Link every claim to its evidence.

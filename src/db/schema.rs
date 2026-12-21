@@ -55,6 +55,21 @@ CREATE TABLE IF NOT EXISTS sessions (
     hidden        INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS session_usage (
+    session_id       TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    part_index       INTEGER NOT NULL,
+    model            TEXT,
+    requested_only   INTEGER NOT NULL,
+    input_tokens     INTEGER NOT NULL,
+    output_tokens    INTEGER NOT NULL,
+    input_estimated  INTEGER NOT NULL,
+    output_estimated INTEGER NOT NULL,
+    cost_usd         REAL NOT NULL,
+    cost_reported    INTEGER NOT NULL,
+    premium_requests REAL,
+    PRIMARY KEY (session_id, part_index)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS turns (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id          TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

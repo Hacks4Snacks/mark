@@ -14,7 +14,7 @@ use crate::attachments;
 use crate::config::MAX_TAG_CHARS;
 use crate::exporting;
 use crate::render;
-use crate::repositories::sessions as sessions_repo;
+use crate::repositories::{sessions as sessions_repo, usage as usage_repo};
 
 fn safe_filename(name: Option<&str>, fallback: &str) -> String {
     let base = StdPath::new(name.unwrap_or(""))
@@ -184,6 +184,10 @@ async fn api_session(
         };
         let turns_total = sessions_repo::turn_count(&st.db, &session_id)?;
         let obj = session.as_object_mut().unwrap();
+        obj.insert(
+            "usage_by_model".into(),
+            Value::Array(usage_repo::session_breakdown(&st.db, &session_id)?),
+        );
         let raw_turns = obj
             .get("turns")
             .and_then(|v| v.as_array())

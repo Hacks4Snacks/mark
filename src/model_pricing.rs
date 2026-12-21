@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::SystemTime;
 
 use serde::Deserialize;
@@ -42,7 +42,9 @@ pub fn normalise_model_name(name: &str) -> String {
     name.to_lowercase().replace(['.', '_'], "-")
 }
 
-static BUILTIN_PRICING: LazyLock<HashMap<String, PriceEntry>> = LazyLock::new(|| {
+type PriceTable = Arc<HashMap<String, PriceEntry>>;
+
+static BUILTIN_PRICING: LazyLock<PriceTable> = LazyLock::new(|| {
     let reg: RegistryFile =
         serde_json::from_str(EMBEDDED_PRICING_JSON).expect("embedded model_pricing.json is valid");
     reg.models
@@ -50,20 +52,20 @@ static BUILTIN_PRICING: LazyLock<HashMap<String, PriceEntry>> = LazyLock::new(||
         .flat_map(|(name, record)| {
             std::iter::once(name)
                 .chain(record.aliases)
-                .map(move |key| (key, record.pricing))
+                .map(move |key| (normalise_model_name(&key), record.pricing))
         })
-        .collect()
+        .collect::<HashMap<_, _>>()
+        .into()
 });
 
-type PricingCacheEntry = (String, SystemTime, HashMap<String, PriceEntry>);
+type PricingCacheEntry = (String, SystemTime, PriceTable);
 static CUSTOM_PRICING_CACHE: LazyLock<Mutex<Option<PricingCacheEntry>>> =
     LazyLock::new(|| Mutex::new(None));
 
-fn parse_custom_pricing_file(path: &Path) -> Option<HashMap<String, PriceEntry>> {
+fn parse_custom_pricing_file(path: &Path) -> Option<PriceTable> {
     let raw = std::fs::read_to_string(path).ok()?;
     let parsed: HashMap<String, Vec<f64>> = serde_json::from_str(&raw).ok()?;
     let mut table = HashMap::with_capacity(parsed.len());
-    let mut seen_norm = std::collections::HashSet::new();
     for (name, values) in parsed {
         if name.trim().is_empty()
             || name
@@ -74,7 +76,7 @@ fn parse_custom_pricing_file(path: &Path) -> Option<HashMap<String, PriceEntry>>
             return None;
         }
         let norm = normalise_model_name(&name);
-        if !seen_norm.insert(norm) {
+        if table.contains_key(&norm) {
             return None;
         }
         if !(3..=5).contains(&values.len()) {
@@ -84,7 +86,7 @@ fn parse_custom_pricing_file(path: &Path) -> Option<HashMap<String, PriceEntry>>
             return None;
         }
         table.insert(
-            name,
+            norm,
             PriceEntry {
                 input: values[0],
                 output: values[1],
@@ -94,10 +96,10 @@ fn parse_custom_pricing_file(path: &Path) -> Option<HashMap<String, PriceEntry>>
             },
         );
     }
-    Some(table)
+    Some(Arc::new(table))
 }
 
-fn load_effective_pricing(pricing_file: Option<&Path>) -> HashMap<String, PriceEntry> {
+fn load_effective_pricing(pricing_file: Option<&Path>) -> PriceTable {
     if let Some(path) = pricing_file {
         if let Ok(meta) = std::fs::metadata(path) {
             if let Ok(mtime) = meta.modified() {
@@ -135,27 +137,24 @@ pub fn price_entry_for(model: Option<&str>, pricing_file: Option<&Path>) -> Pric
     let table = load_effective_pricing(pricing_file);
     if let Some(m) = model.filter(|s| !s.is_empty()) {
         let key = normalise_model_name(m);
-        let mut normalised: HashMap<String, PriceEntry> = HashMap::with_capacity(table.len());
-        for (name, price) in &table {
-            if name != "_default" {
-                normalised.insert(normalise_model_name(name), *price);
-            }
+        if let Some(entry) = table.get(&key) {
+            return *entry;
         }
-        let best = normalised
+        let best = table
             .iter()
-            .filter(|(name, _)| key.contains(name.as_str()))
+            .filter(|(name, _)| name.as_str() != "-default" && key.contains(name.as_str()))
             .max_by_key(|(name, _)| name.len());
         if let Some((matched_name, matched_price)) = best {
             if key.contains("mini")
                 && !matched_name.contains("mini")
-                && let Some(mini) = normalised.get(&format!("{matched_name}-mini"))
+                && let Some(mini) = table.get(&format!("{matched_name}-mini"))
             {
                 return *mini;
             }
             return *matched_price;
         }
     }
-    table.get("_default").copied().unwrap_or(PriceEntry {
+    table.get("-default").copied().unwrap_or(PriceEntry {
         input: 3.0,
         output: 15.0,
         cached_input: 0.30,
