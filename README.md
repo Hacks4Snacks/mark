@@ -1,13 +1,13 @@
-<p align="center"><img src="mark/web/favicon.svg" width="72" alt="Mark logo" /></p>
+<p align="center"><img src="web/favicon.svg" width="72" alt="Mark logo" /></p>
 
 # Mark: Multi-session Agent Recall Keeper
 
 > Your searchable, private archive of every AI coding chat.
 >
-> Run it with the **`mark`** command (the package is named **`markive`**).
+> Ships as standalone native Rust binaries (**`mark`** and **`mark-mcp`**).
 
 <p align="center">
-  <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-8b5cf6.svg" />
+  <img alt="Rust" src="https://img.shields.io/badge/rust-2024-8b5cf6.svg" />
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-8b5cf6.svg" /></a>
   <img alt="Runs locally" src="https://img.shields.io/badge/data-100%25%20local-success.svg" />
 </p>
@@ -72,35 +72,35 @@ so your conversations never leave your machine.
 
 ## Quick start
 
-Pick whichever fits you. All three run **100% locally**:
+Pick whichever fits you. All run **100% locally**:
 
 ```bash
-# 1) Run without installing (needs uv: https://docs.astral.sh/uv/)
-uvx --from . 'markive[semantic]'
+# 1) Install `mark` and `mark-mcp` into ~/.cargo/bin
+cargo install --path . --locked    # then just run:  mark
 
-# 2) Install as a command (pipx keeps it isolated)
-pipx install '.[semantic]'      # then just run:  mark
+# 2) Build & run from a checkout
+make run                           # or ./run.sh
 
-# 3) One-shot dev launcher (creates a venv for you)
-./run.sh
+# 3) Run in Docker (see below)
+docker compose up --build -d
 ```
 
 Then open <http://127.0.0.1:8765>. The first launch indexes your history in the
 background (watch the banner). Click **⟳** any time to pick up new sessions.
 Data lives in `~/.mark/` (override with `MARK_DATA_DIR`).
 
-> Plain pip: `pip install '.[semantic]'` then `mark` (or `python -m mark`). The
-> `markive`/`markive-mcp` commands are aliases in case `mark` clashes on PATH.
-> Without the `[semantic]` extra it still works, using a built-in vectorizer.
+> ONNX transformer embeddings (`BAAI/bge-small-en-v1.5`), PDF extraction, and the
+> `mark-mcp` stdio server are built in by default. To build without ONNX
+> (offline hash vectorizer only), pass `--no-default-features` to `cargo`.
 
 ## Requirements
 
-- **Python 3.10+**
+- **Rust toolchain** (Edition 2024 / Rust 1.85+) if building from source, or a
+  prebuilt binary / Docker image
 - One or more supported chat sources on your machine (VS Code chat, Copilot CLI,
-  or a Cline-family extension); Mark auto-discovers them
-- Optional: the `[semantic]` extra for transformer-quality search, the `[mcp]`
-  extra for the agent server, and a local [Ollama](https://ollama.com) server for
-  natural-language *Ask*
+  Cursor, Claude Code, or a Cline-family extension); Mark auto-discovers them
+- Optional: a local [Ollama](https://ollama.com) server for natural-language
+  *Ask*
 
 ## Documentation
 
@@ -153,14 +153,10 @@ targets for any `roots` you set.
 
 ## Semantic engine
 
-Mark tries, in order: [`fastembed`](https://github.com/qdrant/fastembed)
-(ONNX transformer), then [`model2vec`](https://github.com/MinishLab/model2vec)
-(static embeddings), then a built-in NumPy vectorizer that always works offline.
-Install the optional upgrades for best quality:
-
-```bash
-pip install -r requirements-optional.txt
-```
+Mark ships with [`fastembed`](https://github.com/Anush008/fastembed-rs) (local
+ONNX transformer, `BAAI/bge-small-en-v1.5`, cached under `~/.mark/models`)
+enabled by default, plus a parallel built-in offline hashing vectorizer fallback
+(`builtin-hash`).
 
 Open **Sources** for the active/building backend, index coverage, per-source sync
 results, and retry controls. See [Sources & syncing](docs/sources.md#inspecting-sources-in-the-app).
@@ -169,16 +165,18 @@ results, and retry controls. See [Sources & syncing](docs/sources.md#inspecting-
 
 All optional, via environment variables:
 
-| Variable                            | Default                  | Purpose                                                                                                         |
-|-------------------------------------|--------------------------|-----------------------------------------------------------------------------------------------------------------|
-| `MARK_PORT`                         | `8765`                   | Server port                                                                                                     |
-| `MARK_HOST`                         | `127.0.0.1`              | Bind address (localhost only)                                                                                   |
-| `MARK_DATA_DIR`                     | `~/.mark`                | Where the SQLite DB and uploads live                                                                            |
-| `MARK_EMBED_MODEL`                  | `BAAI/bge-small-en-v1.5` | fastembed model                                                                                                 |
-| `MARK_EMBED_BATCH_SIZE`             | `16`                     | Documents per embedding inference batch; lower values reduce peak memory                                        |
-| `MARK_MAX_EMBED_CHUNKS_PER_SESSION` | `40`                     | Cap on *embedded* chunks per session (keyword/FTS indexes all chunks; bounds the in-memory semantic vector set) |
-| `MARK_PRICING_FILE`                 | built-in table           | JSON of `{model: [in, out, cached]}` USD per 1M tokens                                                          |
-| `MARK_RESUME_CMD`                   | `copilot --resume {id}`  | Resume command shown in the UI                                                                                  |
+| Variable                            | Default                  | Purpose                                                                                                             |
+|-------------------------------------|--------------------------|---------------------------------------------------------------------------------------------------------------------|
+| `MARK_PORT`                         | `8765`                   | Server port                                                                                                         |
+| `MARK_HOST`                         | `127.0.0.1`              | Bind address (localhost only)                                                                                       |
+| `MARK_DATA_DIR`                     | `~/.mark`                | Where the SQLite DB, models, and uploads live                                                                       |
+| `MARK_EMBED_MODEL`                  | `BAAI/bge-small-en-v1.5` | fastembed ONNX model (`builtin-hash` selects the offline hash vectorizer)                                           |
+| `MARK_EMBED_THREADS`                | `cores/4` (1–4)          | ONNX Runtime global intra-op thread cap (`0` = all cores; spin-wait disabled)                                       |
+| `MARK_EMBED_BATCH_SIZE`             | `32`                     | Documents per sequential ONNX inference batch; lower values reduce peak memory                                      |
+| `MARK_MAX_EMBED_CHUNKS_PER_SESSION` | `200`                    | Cap on *embedded* chunks per session (`0` = uncapped; keyword/FTS indexes all chunks)                               |
+| `MARK_MAX_HIGHLIGHT_CHARS`          | `64000`                  | Syntax-highlighting cap per code block (`0` = unlimited)                                                            |
+| `MARK_PRICING_FILE`                 | built-in table           | JSON of `{model: [in, out, cached]}` USD per 1M tokens                                                              |
+| `MARK_RESUME_CMD`                   | `copilot --resume {id}`  | Resume command shown in the UI                                                                                      |
 
 **Sources** (which chat stores to scan) are configured separately. By default
 mark auto-discovers them; to override paths, enable/disable a source, or add
@@ -190,12 +188,15 @@ See the [full configuration reference](docs/configuration.md) for every variable
 
 ## Usage, duration & cost
 
-Every Copilot CLI session is enriched from its `events.jsonl` with **real**
-metrics: model, wall-clock duration, input/output/cache token counts, premium
-requests, and AIU. Mark turns those token counts into an **estimated USD cost**
-using a public-price table (editable via `MARK_PRICING_FILE`); cache reads are
-priced separately so long agent sessions aren't over-counted. VS Code sessions
-(which don't log tokens) fall back to a text-based estimate, flagged as such.
+Mark reads Copilot CLI metrics from `events.jsonl` when available: model,
+wall-clock duration, input/output/cache token counts, premium requests and AIU.
+It estimates USD cost per model, accounting for cache reads and writes, then
+sums the session total. The [price table](docs/usage-and-cost.md) recognizes
+model aliases and can be replaced via `MARK_PRICING_FILE`. VS Code uses final
+per-request model and token metadata, estimating only missing counters. The
+[usage breakdown](docs/usage-and-cost.md#reading-the-breakdown) distinguishes
+measured and estimated tokens, reported and calculated costs, requested-only
+models, unattributed usage and non-LLM records.
 Each session detail also shows its **session id** and a copyable
 `copilot --resume <id>` command.
 
@@ -203,11 +204,8 @@ Each session detail also shows its **session id** and a copyable
 
 Mark can expose your archive to any MCP-aware agent (Copilot CLI, Cline,
 Claude Desktop) so an agent can **recall how you solved something before**.
-Install the extra (adds the `mark-mcp` command) and register the stdio server:
-
-```bash
-pip install '.[mcp]'
-```
+Install (`cargo install --path . --locked` installs both `mark` and `mark-mcp`)
+and register the stdio server:
 
 ```jsonc
 // e.g. Claude Desktop / Copilot CLI MCP config
@@ -271,11 +269,11 @@ Collections live in the same local SQLite database; nothing leaves your machine.
 
 ## Snippet & command library
 
-The **Library** view pulls every code block and shell command out of your
-history into one browsable list, so you can find *that one command* or reusable
-snippet without remembering which session it lived in. Filter by language or
-free text, or flip on **commands only** to see just the shell commands you've
-run. See [Snippet & command library](docs/library.md).
+The **Library** brings code blocks and recorded shell calls together. Filter
+by language or text, or use **Commands only** to distinguish suggested commands
+from tool calls that succeeded, failed or have an unknown outcome. Open the
+source turn for context. Mark never runs archived commands. See the
+[Snippet & command library](docs/library.md#command-outcomes).
 
 ## Manage your archive
 
@@ -304,11 +302,10 @@ your source conversations are untouched.
 ```bash
 git clone https://github.com/Hacks4Snacks/mark
 cd mark
-./run.sh                         # creates a venv and launches
+make run                         # builds release binary and launches
 
-# lint & test
-python -m ruff check mark tests
-python -m pytest -q
+# lint, test, and format check
+make qa
 ```
 
 Issues and pull requests are welcome at

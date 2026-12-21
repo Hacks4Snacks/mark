@@ -26,13 +26,15 @@ Stop Mark and delete the data directory: `rm -rf ~/.mark` (or your
 ## Setup & install
 
 **`mark` isn't found after install.**
-Use the alias `markive`, or run `python -m mark`. With `pipx`, ensure
-`pipx ensurepath` has run and your shell is reloaded.
+If you installed via `cargo install --path . --locked`, ensure `~/.cargo/bin`
+is on your `PATH`. You can also run `./target/release/mark` directly after
+`make release`.
 
-**Do I need the `[semantic]` extra?**
-No — Mark works without it using a built-in offline vectorizer. The extra adds a
-transformer model for higher-quality "find by meaning" search. See
-[Searching → Semantic engine](searching.md#semantic-engine).
+**Do I need the `semantic` feature?**
+It is enabled by default in release builds. You can build with
+`cargo build --release --no-default-features` or set
+`MARK_EMBED_MODEL=builtin-hash` to use the built-in offline vectorizer instead.
+See [Searching → Semantic engine](searching.md#semantic-engine).
 
 **Port 8765 is already in use.**
 Set a different port: `MARK_PORT=9000 mark`.
@@ -66,9 +68,9 @@ remove sessions, delete them explicitly. See
 ## Search
 
 **Semantic search returns weak results.**
-You may be on the built-in fallback vectorizer. Install the transformer backend
-(`pip install 'markive[semantic]'` or `pip install -r requirements-optional.txt`)
-and check the sidebar status card for the active engine.
+You may be on the built-in fallback vectorizer (`builtin-hash`). Ensure Mark was
+built with default features (not `--no-default-features`) and check **Sources &
+index health** for the active model or any model-download error.
 
 **I want exact-string matching.**
 Switch the mode toggle to **Keyword** for FTS5/BM25 exact-term search. See
@@ -77,10 +79,17 @@ Switch the mode toggle to **Keyword** for FTS5/BM25 exact-term search. See
 ## Cost numbers
 
 **The costs look wrong.**
-They're **estimates** from public list prices and won't reflect your plan,
-discounts, or included quota. VS Code sessions (no token logs) use a text-based
-estimate, flagged as such. Override prices with `MARK_PRICING_FILE` — see
+Check **Usage breakdown** for source-reported costs, calculated estimates,
+measured tokens and text estimates. VS Code uses reported counters where
+available. The totals are not a bill for your plan. Override prices with
+`MARK_PRICING_FILE` — see
 [Usage & cost](usage-and-cost.md#customising-prices).
+
+**Why is some usage unattributed?**
+A source can report tokens or cost without identifying a model. Automatic
+selections and profile names are not evidence of the model that ran. Expand
+**Unattributed usage by source** to see which adapters contributed. See
+[Reading the breakdown](usage-and-cost.md#reading-the-breakdown).
 
 ## Ask
 
@@ -98,6 +107,7 @@ serve` and pull a model (`ollama pull llama3.2`). Point Mark elsewhere with
 ## MCP
 
 **My agent can't see my history.**
-Install the extra (`pip install 'markive[mcp]'`), register the `mark-mcp` stdio
-server, and make sure it can read the same `~/.mark/mark.db` (set `MARK_DATA_DIR`
-in the server's environment if your data is elsewhere). See [MCP server](mcp.md).
+Ensure `mark-mcp` is built/installed (`cargo install --path . --locked` or
+`make release`), register it as a stdio MCP server, and make sure it can read
+the same `~/.mark/mark.db` (set `MARK_DATA_DIR` in the server's environment if
+your data lives elsewhere). See [MCP server](mcp.md).

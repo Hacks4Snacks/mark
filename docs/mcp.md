@@ -8,13 +8,13 @@ locally: no network, no API keys.
 
 ## Install
 
-The MCP server ships as an optional extra that adds the `mark-mcp` command:
+The `mark-mcp` binary is built alongside `mark`:
 
 ```bash
-pip install 'markive[mcp]'
+cargo install --path . --locked    # installs both `mark` and `mark-mcp`
+# or build locally into target/release/mark-mcp:
+make release
 ```
-
-(`markive-mcp` is an alias in case `mark-mcp` collides on your `PATH`.)
 
 ## Register the server
 
@@ -44,7 +44,9 @@ if your data lives elsewhere.)
 ### `search_history`
 
 Returns matching conversations with their id, title, source, repository, date,
-relevance score, and best-matching snippet. The agent passes a returned id to
+relative rank, cosine similarity when available, and best-matching snippet.
+Rank is local to the query, not confidence. When nothing matches, the tool
+reports no conversations. The agent passes a returned id to
 `get_session` to read the full conversation. Filters mirror the UI: restrict by
 `source` (`vscode`, `cli`, `cline`, `zoocode`, `cursor`, `chatgpt`, …) or `repo`.
 

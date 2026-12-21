@@ -57,9 +57,9 @@ environment:
   # Embedding CPU cap. "0" = all cores (fastest); a low number = gentler/slower.
   MARK_EMBED_THREADS: "2"
   # Documents per inference call. Lower this if embedding memory is constrained.
-  MARK_EMBED_BATCH_SIZE: "16"
-  # Cap on embedded chunks per session (keyword/FTS still indexes all chunks).
-  # MARK_MAX_EMBED_CHUNKS_PER_SESSION: "40"
+  MARK_EMBED_BATCH_SIZE: "32"
+  # Cap on embedded chunks per session (keyword/FTS still indexes all chunks; 0 = uncapped).
+  # MARK_MAX_EMBED_CHUNKS_PER_SESSION: "200"
 ```
 
 The web app becomes available before a pending semantic index is repaired.

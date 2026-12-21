@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mark · your searchable AI chat archive</title>
+  <meta name="description" content="Mark — a private, searchable archive of your AI coding conversations. Everything stays on your machine." />
+  <meta name="theme-color" content="#0e1014" />
+  <link rel="stylesheet" href="/fonts.css" />
+  <link rel="stylesheet" href="/api/pygments.css" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta property="og:title" content="Mark · your searchable AI chat archive" />
+  <meta property="og:description" content="A private, searchable archive of your AI coding conversations — everything stays on your machine." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="/icons/og.png" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand" id="brandHome" title="Home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="34" height="38" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="brandMarkG" x1="0" y1="0" x2="1" y2="1">
+              <stop stop-color="var(--accent)"/>
+              <stop offset="1" stop-color="var(--accent-2)"/>
+            </linearGradient>
+          </defs>
+          <g transform="translate(1 1) scale(0.30)">
+            <path d="M24 14 q0 -8 8 -8 h36 q8 0 8 8 v80 l-26 -17 l-26 17 z" fill="url(#brandMarkG)"/>
+            <path d="M38 60 L38 32 L50 47 L62 32 L62 60" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <strong>Mark</strong>
+        <small>your searchable AI chat archive</small>
+      </div>
+    </div>
+
+    <div class="searchwrap">
+      <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-4.3-4.3M11 19a8 8 0 110-16 8 8 0 010 16z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input id="search" type="search" aria-label="Search your conversations by meaning or keyword" placeholder="Search conversations" autocomplete="off" spellcheck="false" />
+      <button id="cmdkHint" class="cmdk-hint" type="button" title="Open command palette" aria-label="Open command palette"><kbd>⌘</kbd><kbd>K</kbd></button>
+      <div class="segmented" id="modeToggle" role="group" aria-label="Search mode">
+        <button data-mode="hybrid" class="active" aria-pressed="true" title="Keyword + semantic">Hybrid</button>
+        <button data-mode="semantic" aria-pressed="false" title="Find by meaning">Semantic</button>
+        <button data-mode="keyword" aria-pressed="false" title="Exact words">Keyword</button>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="collectionsBtn" class="btn" title="Browse your collections" aria-label="Collections"><span class="bi" data-icon="layers"></span> Collections</button>
+      <button id="libraryBtn" class="btn" title="Browse the snippet &amp; command library" aria-label="Snippet library"><span class="bi" data-icon="code"></span> Library</button>
+      <button id="usageBtn" class="btn" title="Usage &amp; spend analytics" aria-label="Usage dashboard"><span class="bi" data-icon="pie"></span> Usage</button>
+      <button id="sourcesBtn" class="btn" title="Sources &amp; index health" aria-label="Sources and index health"><span class="bi" data-icon="activity"></span> Sources</button>
+      <button id="askBtn" class="btn" title="Ask your history with a local LLM" aria-label="Ask your history" hidden><span class="bi" data-icon="sparkles"></span> Ask</button>
+      <button id="addBtn" class="btn btn-primary" title="Add a note or file" aria-label="Add a note or file"><span class="bi" data-icon="plus"></span> Add</button>
+      <button id="reindexBtn" class="btn icon-only" title="Re-scan now · auto-syncs new sessions automatically" aria-label="Re-scan history now" disabled><span class="bi" data-icon="sync"></span></button>
+      <button id="themeBtn" class="btn icon-only" title="Toggle theme" aria-label="Toggle light or dark theme"><span class="bi" data-icon="theme"></span></button>
+    </div>
+  </header>
+
+  <div id="readProgress" class="read-progress" role="progressbar" aria-label="Reading progress" hidden></div>
+
+  <main class="layout">
+    <aside class="sidebar" aria-label="Search filters">
+      <button id="filterToggle" class="btn" type="button" aria-controls="filterPanel" aria-expanded="false">Filters <span class="bi" data-icon="chevron-down"></span></button>
+      <div class="filter-group sort-group">
+        <h4><label for="sortSelect">Sort</label></h4>
+        <select id="sortSelect" aria-label="Sort sessions">
+          <option value="relevance" hidden disabled>Relevance</option>
+          <option value="recent" selected>Most recent</option>
+          <option value="oldest">Oldest</option>
+          <option value="turns">Longest</option>
+          <option value="title">Title A–Z</option>
+        </select>
+      </div>
+
+      <div id="filterPanel">
+        <div class="stat-cards" id="statCards"></div>
+
+        <div class="filter-group">
+          <h4>Source</h4>
+          <div id="sourceFilters" class="chips"></div>
+        </div>
+
+        <div class="filter-group">
+          <h4>Date range</h4>
+          <div class="date-range">
+            <input type="date" id="dateFrom" aria-label="From date" />
+            <span class="date-sep" aria-hidden="true"><span class="bi" data-icon="arrow-right" data-icon-size="14"></span></span>
+            <input type="date" id="dateTo" aria-label="To date" />
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <h4>Repositories</h4>
+          <div id="repoFilters" class="facet-list"></div>
+        </div>
+
+        <div class="filter-group">
+          <h4>Topics <span class="filter-semantics">match all</span></h4>
+          <div id="tagFilters" class="chips tag-cloud"></div>
+        </div>
+
+        <div class="filter-group">
+          <label class="toggle hidden-toggle"><input type="checkbox" id="showHidden" /> <span>Show hidden only</span></label>
+        </div>
+
+        <button id="clearFilters" class="btn btn-ghost btn-block">Clear filters</button>
+      </div>
+    </aside>
+
+    <section class="content">
+      <!-- LIST VIEW -->
+      <div id="listView">
+        <div class="list-head">
+          <h2 id="listTitle">Recent sessions</h2>
+          <span id="listCount" class="muted"></span>
+          <button id="saveCollectionBtn" class="btn btn-ghost list-head-action" title="Save this search and its filters as an auto-updating collection" hidden><span class="bi" data-icon="layers"></span> Save as collection</button>
+        </div>
+        <div id="activeFilters" class="active-filters" hidden></div>
+        <div id="results" class="results"></div>
+      </div>
+
+      <!-- DETAIL VIEW -->
+      <article id="detailView" class="detail" hidden></article>
+
+      <!-- COLLECTIONS GRID VIEW -->
+      <div id="collectionsView" hidden>
+        <div class="coll-page-head">
+          <div class="coll-page-head-text">
+            <h2><span class="coll-page-icon bi" data-icon="layers" data-icon-size="20"></span> Collections</h2>
+            <p class="coll-page-sub">Auto-updating groups of conversations. A collection follows a saved search and its filters — and keeps any sessions you add or remove by hand.</p>
+            <span id="collectionsAggregate" class="coll-aggregate muted" hidden></span>
+          </div>
+          <button id="newCollectionBtn" class="btn btn-primary" title="Create a new collection"><span class="bi" data-icon="plus"></span> New collection</button>
+        </div>
+        <div class="coll-toolbar">
+          <input id="collGridSearch" type="search" placeholder="Filter collections…" autocomplete="off" spellcheck="false" aria-label="Filter collections" />
+          <div class="segmented coll-kind-toggle" id="collKindToggle" role="tablist" aria-label="Collection kind">
+            <button type="button" data-kind="all" class="active">All</button>
+            <button type="button" data-kind="auto">Auto-updating</button>
+            <button type="button" data-kind="manual">Manual</button>
+          </div>
+          <select id="collGridSort" aria-label="Sort collections">
+            <option value="pinned">Pinned first</option>
+            <option value="name">Name A–Z</option>
+            <option value="sessions">Most sessions</option>
+            <option value="updated">Recently updated</option>
+          </select>
+        </div>
+        <div id="collectionsGrid" class="collections-grid"></div>
+      </div>
+
+      <!-- SINGLE COLLECTION VIEW -->
+      <div id="collectionView" hidden></div>
+
+      <!-- LIBRARY VIEW -->
+      <div id="libraryView" hidden>
+        <div class="list-head">
+          <h2>Snippet &amp; solution library</h2>
+          <span id="libCount" class="muted"></span>
+        </div>
+        <div class="segmented library-mode" id="libModeToggle" role="tablist" aria-label="Library content">
+          <button type="button" role="tab" id="libExtractedTab" data-libmode="extracted" aria-controls="libExtractedPanel" aria-selected="true" class="active">Extracted snippets</button>
+          <button type="button" role="tab" id="libCuratedTab" data-libmode="curated" aria-controls="libCuratedPanel" aria-selected="false" tabindex="-1">Curated solutions</button>
+        </div>
+        <div id="libExtractedPanel" role="tabpanel" aria-labelledby="libExtractedTab">
+          <div class="lib-controls">
+            <input id="libSearch" type="search" aria-label="Filter extracted snippets" placeholder="Filter by content..." maxlength="2000" autocomplete="off" spellcheck="false" />
+            <select id="libLang" aria-label="Filter by language"><option value="">All languages</option></select>
+            <label class="toggle lib-cmd"><input type="checkbox" id="libCommands" /> <span>Commands only</span></label>
+          </div>
+          <div class="lib-scope-controls">
+            <label class="lib-repo">Repository<select id="libRepo" aria-describedby="libFilterHint"><option value="">All repositories</option></select></label>
+            <label>From (UTC)<input type="date" id="libDateFrom" min="0001-01-01" max="9999-12-31" aria-describedby="libFilterHint" /></label>
+            <label>Through (UTC)<input type="date" id="libDateTo" min="0001-01-01" max="9999-12-31" aria-describedby="libFilterHint" /></label>
+            <div class="lib-filter-actions">
+              <button id="libClear" class="btn btn-ghost" type="button">Clear filters</button>
+              <button id="libRefresh" class="btn btn-ghost" type="button">Refresh</button>
+            </div>
+          </div>
+          <p class="lib-filter-hint" id="libFilterHint">Dates include both days, using the conversation's last update (or creation) in UTC. Dropdown counts cover all visible snippets.</p>
+          <p class="lib-filter-hint" id="libFacetError" role="status" hidden>Some filter choices could not be refreshed and may be stale. Use Refresh to retry.</p>
+          <nav id="libPaging" class="lib-paging" aria-label="Snippet pages">
+            <button id="libPrevious" class="btn btn-ghost" type="button" data-snippet-page="previous" aria-controls="libResults" disabled>Previous</button>
+            <span id="libPageStatus" data-snippet-range role="status" tabindex="-1"></span>
+            <button id="libNext" class="btn btn-ghost" type="button" data-snippet-page="next" aria-controls="libResults" disabled>Next</button>
+          </nav>
+          <p id="libError" class="solution-error" role="alert" hidden></p>
+          <button id="libRetry" class="btn" type="button" hidden>Retry this page</button>
+          <div id="libResults" class="lib-results" aria-busy="false"></div>
+          <nav id="libPagingBottom" class="lib-paging" aria-label="Snippet pages, bottom" hidden>
+            <button class="btn btn-ghost" type="button" data-snippet-page="previous" aria-controls="libResults" disabled>Previous</button>
+            <span data-snippet-range></span>
+            <button class="btn btn-ghost" type="button" data-snippet-page="next" aria-controls="libResults" disabled>Next</button>
+          </nav>
+        </div>
+        <div id="libCuratedPanel" role="tabpanel" aria-labelledby="libCuratedTab" hidden>
+          <p class="curation-hint">Your saved answers and snippets. These independent copies keep your notes and review status even if the original conversation changes, is hidden, or is deleted.</p>
+          <div class="solution-controls">
+            <input id="solutionSearch" type="search" aria-label="Search curated solutions" placeholder="Search titles, content, notes, or prerequisites..." maxlength="2000" autocomplete="off" />
+            <input id="solutionTagFilter" type="search" aria-label="Filter curated solutions by tag" placeholder="Exact tag" maxlength="40" autocomplete="off" />
+            <select id="solutionStatusFilter" aria-label="Filter by review status">
+              <option value="">All review statuses</option>
+              <option value="needs_review">Needs review</option>
+              <option value="verified">Verified</option>
+              <option value="outdated">Outdated</option>
+            </select>
+            <label class="toggle"><input type="checkbox" id="solutionFavoritesOnly" /> <span>Favorites only</span></label>
+          </div>
+          <div id="solutionResults" class="lib-results"></div>
+        </div>
+      </div>
+
+      <!-- USAGE VIEW -->
+      <div id="usageView" hidden>
+        <div class="list-head">
+          <h2><span class="usage-head-icon bi" data-icon="pie" data-icon-size="20"></span> Usage &amp; spend</h2>
+        </div>
+        <div id="usageBody"></div>
+      </div>
+
+      <!-- SOURCES AND INDEX HEALTH -->
+      <div id="sourcesView" hidden>
+        <div class="health-head">
+          <div><h2>Sources &amp; index health</h2><p class="muted">Diagnose missing conversations and search readiness without opening logs.</p></div>
+          <button id="healthRefresh" class="btn" type="button">Refresh diagnostics</button>
+        </div>
+        <p id="healthReadError" class="health-error" role="alert" hidden></p>
+        <p id="healthChecked" class="muted">Loading diagnostics...</p>
+        <section class="health-panel" aria-labelledby="healthSyncTitle">
+          <div class="health-panel-head"><h3 id="healthSyncTitle">Ingestion coordinator</h3><span id="healthRunState" class="health-badge" role="status">Checking</span></div>
+          <p id="healthRunMessage" aria-live="polite"></p>
+          <div id="healthCoordinatorDetails"></div>
+          <div class="health-actions">
+            <button id="healthRetry" class="btn btn-primary" type="button" disabled>Re-scan / retry</button>
+            <button id="healthRepair" class="btn" type="button" disabled>Retry semantic indexing</button>
+          </div>
+          <p id="healthActionFeedback" role="status"></p>
+          <p class="health-help">Both actions use the existing single-worker queue. They scan enabled watched sources; imports must be supplied again using Add. Retrying does not reinstall or switch embedding backends.</p>
+        </section>
+        <section class="health-panel" aria-labelledby="healthIndexTitle">
+          <h3 id="healthIndexTitle">Search index</h3><div id="healthIndex"><p class="muted">Loading index coverage...</p></div>
+        </section>
+        <section aria-labelledby="healthSourceTitle">
+          <h3 id="healthSourceTitle">Source adapters</h3>
+          <p class="health-help">Paths are shown as seen by the running Mark process (inside the container when using Docker). Counts include hidden and disabled-source sessions. Health is a diagnostic snapshot, not proof that every upstream conversation was captured.</p>
+          <div id="healthSources" class="health-source-grid"></div>
+        </section>
+      </div>
+
+      <!-- ASK VIEW -->
+      <div id="askView" hidden>
+        <div class="ask-head">
+          <div class="ask-head-text">
+            <h2><span class="ask-head-icon bi" data-icon="sparkles" data-icon-size="20"></span> Ask your history</h2>
+            <p class="ask-sub">Answers stay local and are grounded only in your indexed conversations. Narrative answers use your local LLM.</p>
+          </div>
+          <span id="askModel" class="ask-model"></span>
+        </div>
+        <form class="ask-form" id="askForm">
+          <textarea id="askInput" rows="2" placeholder="Ask a question about your past conversations... (Enter to send, Shift+Enter for a new line)" autocomplete="off" spellcheck="false"></textarea>
+          <button class="btn btn-primary" id="askSend" type="submit">Ask</button>
+        </form>
+        <div id="askStatus" class="ask-status" hidden></div>
+        <div id="askExamples" class="ask-examples" hidden></div>
+        <div id="askSources" class="ask-sources" hidden></div>
+        <div id="askAnswer" class="ask-answer md" hidden></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <!-- command palette (Cmd/Ctrl-K) -->
+  <div id="cmdk" class="cmdk" hidden>
+    <div class="cmdk-backdrop" id="cmdkBackdrop"></div>
+    <div class="cmdk-panel" role="dialog" aria-modal="true" aria-label="Command palette">
+      <div class="cmdk-input-row">
+        <span class="cmdk-search-ic" aria-hidden="true"></span>
+        <input id="cmdkInput" type="text" placeholder="Search conversations, or jump to…" autocomplete="off" spellcheck="false" aria-label="Command palette search" />
+        <kbd class="cmdk-esc">esc</kbd>
+      </div>
+      <div id="cmdkList" class="cmdk-list" role="listbox" aria-label="Results"></div>
+      <div class="cmdk-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+        <span><kbd>↵</kbd> open</span>
+        <span><kbd>esc</kbd> close</span>
+      </div>
+    </div>
+  </div>
+
+  <dialog id="addDialog" class="dialog">
+    <form method="dialog" id="addForm">
+      <div class="dialog-head">
+        <div class="segmented" id="addModeToggle">
+          <button type="button" data-add="note" class="active">Note</button>
+          <button type="button" data-add="file">File</button>
+        </div>
+        <button type="button" class="btn btn-ghost icon-only" id="addClose"><span class="bi" data-icon="x"></span></button>
+      </div>
+
+      <div id="notePane">
+        <input id="noteTitle" placeholder="Title" />
+        <textarea id="noteText" rows="10" placeholder="Paste a snippet, decision, link, or any note you want to find later..."></textarea>
+      </div>
+
+      <div id="filePane" hidden>
+        <label class="dropzone" id="dropzone">
+          <input type="file" id="fileInput" hidden />
+          <span>Drop a file — or a ChatGPT <code>conversations.json</code> export — or <u>browse</u></span>
+          <small id="fileName" class="muted"></small>
+        </label>
+      </div>
+
+      <div class="dialog-foot">
+        <button type="button" class="btn" id="addCancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="addSave">Save to Mark</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="collectionDialog" class="dialog">
+    <form method="dialog" id="collectionForm">
+      <div class="dialog-head">
+        <strong id="collectionDialogTitle">New collection</strong>
+        <button type="button" class="btn btn-ghost icon-only" id="collClose" aria-label="Close"><span class="bi" data-icon="x"></span></button>
+      </div>
+      <div class="coll-pane">
+        <div class="coll-row">
+          <input id="collIcon" class="coll-icon-input" placeholder="▦" maxlength="2" aria-label="Icon" />
+          <input id="collName" placeholder="Collection name" maxlength="80" />
+        </div>
+        <textarea id="collDescription" rows="2" placeholder="What is this collection about? (optional)"></textarea>
+        <div class="coll-dialog-row">
+          <span class="coll-dialog-label">Color</span>
+          <div id="collColorPicker" class="coll-color-picker" role="radiogroup" aria-label="Collection color">
+            <button type="button" class="coll-color-swatch active" data-color="" title="Default" aria-label="Default color"></button>
+            <button type="button" class="coll-color-swatch coll-accent-purple" data-color="purple" title="Purple" aria-label="Purple"></button>
+            <button type="button" class="coll-color-swatch coll-accent-cyan" data-color="cyan" title="Cyan" aria-label="Cyan"></button>
+            <button type="button" class="coll-color-swatch coll-accent-green" data-color="green" title="Green" aria-label="Green"></button>
+            <button type="button" class="coll-color-swatch coll-accent-amber" data-color="amber" title="Amber" aria-label="Amber"></button>
+            <button type="button" class="coll-color-swatch coll-accent-rose" data-color="rose" title="Rose" aria-label="Rose"></button>
+          </div>
+        </div>
+        <label class="toggle coll-pin-toggle"><input type="checkbox" id="collPinned" /> <span>Pin to top</span></label>
+        <div class="coll-rule-editor">
+          <div class="coll-rule-editor-head">
+            <span class="coll-dialog-label">Auto-include rule</span>
+            <button type="button" class="btn btn-ghost coll-rule-clear" id="collRuleClear">Clear rule</button>
+          </div>
+          <input id="collRuleQ" placeholder="Search query (optional)" autocomplete="off" spellcheck="false" />
+          <div class="coll-row">
+            <select id="collRuleSource" aria-label="Source filter">
+              <option value="">Any source</option>
+            </select>
+            <input id="collRuleRepo" placeholder="Repository" />
+          </div>
+          <input id="collRuleTags" placeholder="Tags, comma-separated" />
+          <div class="coll-row coll-date-row">
+            <input type="date" id="collRuleFrom" aria-label="From date" />
+            <span class="date-sep" aria-hidden="true"><span class="bi" data-icon="arrow-right" data-icon-size="14"></span></span>
+            <input type="date" id="collRuleTo" aria-label="To date" />
+          </div>
+          <select id="collRuleSort" aria-label="Member sort">
+            <option value="recent">Most recent</option>
+            <option value="oldest">Oldest</option>
+            <option value="turns">Longest</option>
+            <option value="title">Title A–Z</option>
+          </select>
+          <div class="segmented coll-mode-toggle" id="collRuleMode" role="tablist" aria-label="Search mode" hidden>
+            <button type="button" data-mode="hybrid" class="active">Hybrid</button>
+            <button type="button" data-mode="semantic">Semantic</button>
+            <button type="button" data-mode="keyword">Keyword</button>
+          </div>
+          <div id="collRulePreview" class="coll-rule-summary" role="status" hidden></div>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="btn" id="collCancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="collSave">Save collection</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="solutionDialog" class="dialog solution-dialog" aria-labelledby="solutionDialogTitle">
+    <form id="solutionForm">
+      <div class="dialog-head">
+        <strong id="solutionDialogTitle">Save solution</strong>
+        <button type="button" class="btn btn-ghost icon-only" id="solutionClose" aria-label="Close solution editor"><span class="bi" data-icon="x"></span></button>
+      </div>
+      <p id="solutionOwnership" class="curation-hint">Save an independent copy of the full answer or snippet. Source changes, hiding, and deletion will not remove it. Manage saved copies here in Curated solutions.</p>
+      <p id="solutionError" class="solution-error" role="alert" hidden></p>
+      <p id="solutionLoading" class="muted" role="status" hidden>Loading source...</p>
+      <fieldset id="solutionFields">
+        <label for="solutionTitle">Title</label>
+        <input id="solutionTitle" required maxlength="160" autocomplete="off" />
+        <div class="solution-editor-row">
+          <div><label for="solutionStatus">Review status</label>
+            <select id="solutionStatus">
+              <option value="needs_review">Needs review</option>
+              <option value="verified">Verified</option>
+              <option value="outdated">Outdated</option>
+            </select>
+          </div>
+          <label class="toggle solution-favorite-label"><input type="checkbox" id="solutionFavorite" /> <span>Favorite</span></label>
+        </div>
+        <label for="solutionTags">Tags <span class="muted">(comma-separated; up to 20)</span></label>
+        <input id="solutionTags" maxlength="820" placeholder="auth, go, runbook" autocomplete="off" />
+        <label for="solutionPrerequisites">Environment / version prerequisites</label>
+        <textarea id="solutionPrerequisites" rows="2" maxlength="4000" placeholder="Required versions, environment, permissions, or safety checks"></textarea>
+        <label for="solutionNotes">Annotations</label>
+        <textarea id="solutionNotes" rows="4" maxlength="10000" placeholder="Why this works, verification notes, caveats, or a replacement for outdated advice"></textarea>
+      </fieldset>
+      <div class="solution-provenance">
+        <strong>Source provenance</strong>
+        <p id="solutionOrigin"></p>
+        <p id="solutionSourceStatus" role="status"></p>
+        <a id="solutionSourceLink" class="btn btn-ghost" hidden>Open source turn</a>
+      </div>
+      <details id="solutionContentPanel" class="solution-content-panel">
+        <summary id="solutionContentLabel">Saved content (read-only)</summary>
+        <div id="solutionContent"></div>
+      </details>
+      <div class="dialog-foot solution-dialog-foot">
+        <button type="button" class="btn btn-ghost detail-delete" id="solutionDelete" hidden>Delete saved copy</button>
+        <button type="button" class="btn" id="solutionCopy">Copy content</button>
+        <button type="button" class="btn" id="solutionCancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="solutionSave">Save solution</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="collMenu" class="coll-menu" hidden></div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

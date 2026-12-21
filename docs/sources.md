@@ -175,6 +175,14 @@ Mark keeps your archive current on its own:
 Source databases are read **read-only**; for live stores (like the Copilot CLI
 DB) Mark reads a consistent snapshot. Your original history is never modified.
 
+**Upgrading an existing archive:** Mark adds the usage breakdown to the local
+database automatically (schema 15). The next scan refreshes enabled watched
+sources once, including unchanged files, to replay VS Code edits and recover
+[model and token information](usage-and-cost.md#where-the-numbers-come-from).
+Original files that are no longer available cannot be refreshed. This pass can take
+longer than usual. Manual tags, hidden status and collection pins survive.
+Subsequent scans are incremental. One-off imports are not reprocessed.
+
 ## Read-only and non-destructive
 
 - **Disabling** a source stops scanning but **never deletes** indexed sessions.
@@ -204,6 +212,13 @@ latest outcome, last completed scan, and last check. States distinguish:
 - **Import only:** the source is a user-supplied export, not a watched store.
   Recognized import success/failure is retained too; retry it by supplying an
   export with **Add**, not by running a watched-source scan.
+
+For **Copilot CLI**, the session database and event directory are alternative
+inputs. Sources reports both paths separately. A missing database is normal
+for event-only histories: a readable, nonempty `events.jsonl` under a session
+directory is enough for detection. An event directory with no such logs is
+**empty**. Either input can support a successful scan on its own; read errors
+are still reported.
 
 Paths are those visible to the **running Mark process**. In Docker, compare them
 with the container-side mount paths, not just their host locations. Counts include
@@ -278,6 +293,8 @@ delete data.
 
 - `GET /api/sources` retains its existing list shape and adds `health`,
   `root_status`, `history`, `configuration_changed`, `error`, and `action` fields.
+  Copilot CLI entries identify each input with `kind: "database"` or
+  `kind: "events"`. `exists` reflects whether an input is present.
 - `GET /api/health` returns `checked_at`, `coordinator`, `sources`, and `index`.
   Index details include `coverage`, `configured_model`, and `per_session_cap`.
 - `GET /api/status` remains the cheap coordinator/semantic-status heartbeat and

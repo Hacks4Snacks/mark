@@ -1,6 +1,6 @@
 # Maintaining model pricing
 
-Mark ships a versioned model catalog in [the pricing registry](../mark/model_pricing.json). Runtime cost
+Mark ships a versioned model catalog in [the pricing registry](../model_pricing.json). Runtime cost
 calculation is fully local and deterministic; Mark never downloads model or
 pricing data while starting, indexing, or serving requests.
 
@@ -56,79 +56,68 @@ or decoding HTML entities inside the script. It hashes language-model prices,
 context thresholds, and aliases, ignores non-pricing metadata and media-only
 clusters, and deduplicates identical regional records. The older RSC format is
 still supported for existing snapshots. Malformed or incomplete data fails closed.
-Cursor's audit covers its own **Cursor Models** pricing section, not subscription
-plans or a competing authority for third-party model rates.
+Cursor's pricing page now redirects to Grok Build. The audit reads the Markdown
+**Included models** section up to **Third-party models**. It supplies Composer
+prices only; Grok estimates still use direct API rates. Google's audit uses the
+Google AI Studio pricing Markdown, with model-specific section markers.
 
-## Latest completed review: 2026-10-23
+## Latest completed review: 2026-12-20
 
-Revision **2026-10-23.1** contains **110 canonical entries** (previously 106).
-Four missing models were added with their official direct Standard, short-context
-rates in USD per million tokens. All 106 existing entries retain their numeric
-prices, including historical releases and local fallback keys.
+Revision **2026-12-20.1** contains **134 canonical entries**. All 110 prior
+keys remain. Two existing tariffs changed (USD per million tokens, Standard
+short context):
 
 | Model | Input | Output | Cached input | Cache write |
-| --- | --- | --- | --- | --- |
-| GPT-6.1 Sol | $2.00 | $10.00 | $0.10 | $2.50 (30m) |
-| Claude Sonnet 5.5 | $2.00 | $10.00 | $0.10 | $2.50 (5m), $4.00 (1h) |
-| Claude Haiku 5.5 | $0.10 | $0.50 | $0.01 | $0.125 (5m), $0.20 (1h) |
-| Gemini 4 Argon | $2.00 | $10.00 | $0.10 | No separate tariff; input rate |
+| --- | ---: | ---: | ---: | ---: |
+| GPT-5.6 Sol | $5.00 | $30.00 | $0.50 | $6.25 (30m) |
+| Gemini 4 Argon | $4.00 | $20.00 | $0.20 | $4.00 (input rate) |
 
-Important boundaries and changes:
+OpenAI's current [Sol model page](https://developers.openai.com/api/docs/models/gpt-5.6-sol.md)
+confirms the replacement prices but does not give an exact end date for the
+promotion. Google's December 1 announcement confirms the end of introductory
+pricing for both Carbon and Argon. The original Argon model shut down on
+December 15; eligible requests now route to Carbon at the same rates.
 
-- **GPT-6.1 Sol** was released September 29. Rates apply up to 272K input
-  tokens. OpenAI cache writes have a 30-minute TTL; `cache_write_5m` remains
-  Mark's compatibility field name.
-- **Sonnet 5.5** cache reads dropped from $0.20 to $0.10 on October 7.
-  Its `effective_from` records that tariff change, not its September 28 release.
-  The older Sonnet 5 entry retains its own $0.20 cache-read price.
-- **Haiku 5.5** was released October 7. The table applies to prompts up to
-  100,000 tokens; above that threshold, input/output/cache-read prices are
-  $0.50/$2.50/$0.05, and 5m/1h writes are $0.625/$1.00.
-- **Gemini 4 Argon** was released October 13. Its promotional prices expire
-  November 30; December 1 prices are $4 input, $20 output, and $0.20 cached input.
-  The registry requires review on November 30 and does not switch rates itself.
-  Only implicit caching is supported.
-- **Lifecycle metadata:** the six tracked OpenAI models scheduled for
-  October 23 shutdown are now retired, with historical prices preserved.
-  Newly announced GPT-4-family and GPT-5.1/5.3-Codex/5.4-Nano deprecations have
-  January 14 and April 1 review gates. Sonnet 4.5 is deprecated with a
-  November 30 retirement review.
-- **xAI and Cursor:** public standard Grok and Composer 2.5 prices are unchanged.
-  The xAI snapshot now includes additional regional tariff records; these do not
-  replace standard rates. Cursor moved its page to `models-and-pricing`; the
-  audit now bounds its own-model table between "The pool covers" and
-  "Third-party models" and still fails closed when those markers disappear.
+The 24 additions cover Claude Fable and Mythos 5.2, Gemini Carbon, Neon,
+Hydrogen and Helium, and 18 OpenAI text model IDs including GPT-6.3 Astra,
+GPT-6.2 Astra and Sol, GPT-6.1 Terra, and specialized variants. For OpenAI,
+`cache_write_5m` records the 30-minute rate where published. For example,
+GPT-6 Astra has a $12.50 write rate; its Law and Healthcare configurations
+have no separate write tariff and use the $10.00 input rate.
 
-All five official pricing snapshots were reviewed and refreshed. Existing Sol
-and Gemini Flash promotions remain unchanged. Long-context, Fast, Ultrafast,
-Batch, regional, and subscription charges are not selected automatically.
-Aggregated session totals do not identify request-level context tiers.
+Historical rates remain for Sonnet 4.5, Grok Build 0.1, the six GPT-5 and o3
+IDs retired December 11, and the original Gemini 2.5 Pro and Flash models.
+Google redirects some old IDs, including Gemini 3.5 and 3.7 Flash. See the
+registry notes for the replacement models. A recorded ID alone cannot
+distinguish a historical request from a later redirect.
+
+All five pricing snapshots were refreshed. Grok 4.20 aliases now agree with
+the direct pricing table in LiteLLM; the previous field exclusions are no
+longer needed. Missing Composer entries and omitted cache fields in LiteLLM
+remain informational. See [Usage and cost](usage-and-cost.md) for examples
+and limits of the estimates.
 
 Evidence for the manual review:
 
 | Provider | Pricing authority | Model identity / lifecycle evidence |
 | --- | --- | --- |
-| OpenAI | [Standard pricing](https://developers.openai.com/api/docs/pricing.md) | [September 29 release](https://developers.openai.com/api/docs/changelog.md), [deprecations](https://developers.openai.com/api/docs/deprecations.md) |
-| Anthropic | [Model pricing](https://platform.claude.com/docs/en/about-claude/pricing.md) | [Release notes and October 7 cache-price reduction](https://platform.claude.com/docs/en/release-notes/overview.md), [model IDs](https://platform.claude.com/docs/en/models/overview.md), [deprecations](https://platform.claude.com/docs/en/about-claude/model-deprecations.md) |
-| Google | [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing) | [Gemini 4 Argon](https://ai.google.dev/gemini-api/docs/models/gemini-4-argon), [October 13 release](https://ai.google.dev/gemini-api/docs/changelog), [deprecations](https://ai.google.dev/gemini-api/docs/deprecations) |
-| xAI | [Models and pricing](https://docs.x.ai/developers/models) | [Grok 4.7](https://docs.x.ai/developers/models/grok-4.7), [Grok 4.5 aliases](https://docs.x.ai/developers/models/grok-4.5) |
-| Cursor | [Models and pricing](https://cursor.com/docs/models-and-pricing) | Composer 2.5 and explicit Fast rows rechecked; no third-party hosting-rate overrides |
+| OpenAI | [Standard pricing](https://developers.openai.com/api/docs/pricing.md) | [Releases](https://developers.openai.com/api/docs/changelog.md), [deprecations](https://developers.openai.com/api/docs/deprecations.md) |
+| Anthropic | [Model pricing](https://platform.claude.com/docs/en/about-claude/pricing.md) | [Releases](https://platform.claude.com/docs/en/release-notes/overview.md), [model IDs](https://platform.claude.com/docs/en/models/overview.md), [deprecations](https://platform.claude.com/docs/en/about-claude/model-deprecations.md) |
+| Google | [Gemini API pricing](https://aistudio.google.com/docs/pricing) | [Releases](https://aistudio.google.com/docs/changelog), [redirects](https://aistudio.google.com/docs/deprecations), [cache writes](https://aistudio.google.com/docs/caching#gemini-4-caching-pricing-changes) |
+| xAI | [Models and pricing](https://docs.grok.com/developers/models) | [Release notes](https://docs.grok.com/developers/release-notes.md), [Grok 4.5 aliases](https://docs.grok.com/developers/models/grok-4.5) |
+| Cursor | [Grok Build pricing](https://docs.grok.com/build/agents-window/models-and-pricing) | Composer 2.5 and Composer 2.5 Fast |
 
-Upcoming mandatory reviews: **November 21** for Sol's promotion, **November 30**
-for Argon's promotion and Sonnet 4.5 retirement, **December 11** for GPT-5/o3
-retirements, **December 31** for the Gemini Flash promotion, **January 14, 2027**
-for tracked GPT-4 retirements, and **April 1, 2027** for GPT-5.1, GPT-5.3-Codex,
-and GPT-5.4-Nano retirements. The normal 30/60-day freshness policy remains
-unchanged. "At least through" is recorded as a review date, not a guessed
-`effective_until`.
+Upcoming mandatory reviews:
 
-Verification: **103 focused pricing and configuration tests passed**. The
-date-aware registry check and live audit passed with no official-source drift
-or tracked price conflicts. Missing LiteLLM Composer entries, omitted cache
-fields, historical/experimental candidates, and unresolved rolling Gemini
-aliases remain informational, not guessed prices or suppressed errors.
-Specialized research and multimodal catalogs remain outside this refresh.
-No stored sessions were repriced and no live deployment was rebuilt.
+| Date | Review |
+| --- | --- |
+| 2026-12-31 | Gemini 3.6 and 3.8 Flash prices (including the 3.7 redirect) change January 1. OpenAI promises Law, Healthcare and GPT-6 Rosalind promotional rates **at least through** December 31, with no fixed expiration. |
+| 2027-01-12 | Gemini 4 implicit cache writes change to 1.25 times the input rate. |
+| 2027-01-14 | GPT-4o, GPT-4.1 and their mini variants. |
+| 2027-01-22 | Claude Opus 4.5. |
+| 2027-02-01 | GPT-5.5 Cyber Preview. |
+| 2027-04-01 | GPT-5.1, GPT-5.3 Codex and GPT-5.4 Nano. |
+| 2027-05-07 | Earliest listed Gemini 3.1 Flash-Lite shutdown. |
 
 ## Local commands
 
@@ -176,7 +165,7 @@ For each report:
 1. Open the linked official provider page and identify the real model or price
    change.
 2. Update canonical models, aliases, lifecycle status, prices, and effective or
-   review dates in `mark/model_pricing.json`.
+   review dates in `model_pricing.json`.
 3. Increment `revision` and set `verified_at` to the completed review date.
 4. After manually verifying every official page, accept their normalized
    snapshots:
