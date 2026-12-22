@@ -26,23 +26,23 @@ semantic = ["dep:fastembed", "dep:ort"]
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", features = ["multipart"] }
-base64 = "0.22"
-blake2 = "0.10"
+base64 = "0.23"
+blake2 = "0.11"
 chrono = { version = "0.4", features = ["serde"] }
-comrak = { version = "0.35", default-features = false }
-dirs = "6"
+comrak = { version = "1.4", default-features = false }
+dirs = "7"
 fastembed = { version = "4", default-features = false, features = ["ort-download-binaries", "hf-hub-rustls-tls"], optional = true }
 fs2 = "0.4"
 futures-util = "0.3"
 glob = "0.3"
 hex = "0.4"
 libc = "0.2"
-lopdf = "0.42"
+lopdf = "0.48"
 mime_guess = "2"
 ort = { version = "=2.0.0-rc.9", default-features = false, features = ["ndarray"], optional = true }
 r2d2 = "0.8"
 r2d2_sqlite = "0.25"
-rand = "0.8"
+rand = "0.10"
 rayon = "1"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
@@ -50,19 +50,19 @@ rusqlite = { version = "0.32", features = ["bundled", "backup", "functions", "se
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-stream = "0.1"
-toml = "0.8"
-tower-http = { version = "0.6", features = ["trace"] }
+toml = "1.2"
+tower-http = { version = "0.7", features = ["trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 urlencoding = "2"
 uuid = { version = "1", features = ["v4"] }
-walkdir = "2"
+walkdir = "3"
 
 [dev-dependencies]
 http-body-util = "0.1"
