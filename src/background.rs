@@ -3,7 +3,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use chrono::{Duration as ChronoDuration, Utc};
-use rand::Rng;
+use rand::RngExt;
 use serde_json::{Value, json};
 
 use crate::config::Config;
@@ -171,7 +171,7 @@ fn retry_delay(cfg: &Config, attempt: u32) -> f64 {
     let exp = attempt.saturating_sub(1).min(30);
     let base = cfg.sync_retry_base.min(cfg.sync_retry_max);
     let raw = (base * (2.0f64.powi(exp as i32))).min(cfg.sync_retry_max);
-    let jitter = 0.9 + 0.2 * rand::thread_rng().r#gen::<f64>();
+    let jitter = 0.9 + 0.2 * rand::rng().random::<f64>();
     (raw * jitter).min(cfg.sync_retry_max)
 }
 

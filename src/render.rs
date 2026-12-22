@@ -1,9 +1,11 @@
-use std::collections::{HashMap, VecDeque};
-use std::io::Write;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::fmt;
 use std::sync::{LazyLock, Mutex};
 
-use comrak::adapters::SyntaxHighlighterAdapter;
-use comrak::{Options, Plugins, markdown_to_html_with_plugins};
+use comrak::adapters::{SyntaxHighlightMeta, SyntaxHighlighterAdapter};
+use comrak::options::Plugins;
+use comrak::{Options, markdown_to_html_with_plugins};
 use sha2::{Digest, Sha256};
 use syntect::highlighting::ThemeSet;
 use syntect::html::{ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style};
@@ -84,16 +86,17 @@ struct MarkHighlighter {
 impl SyntaxHighlighterAdapter for MarkHighlighter {
     fn write_highlighted(
         &self,
-        output: &mut dyn Write,
-        lang: Option<&str>,
-        code: &str,
-    ) -> std::io::Result<()> {
+        output: &mut dyn fmt::Write,
+        highlight: &SyntaxHighlightMeta<'_>,
+    ) -> fmt::Result {
+        let code = highlight.code;
         if self.max_highlight_chars > 0 && code.len() > self.max_highlight_chars {
-            output.write_all(html_escape(code).as_bytes())?;
+            output.write_str(&html_escape(code))?;
             return Ok(());
         }
         let ss = &*SYNTAX_SET;
-        let token = lang
+        let token = (!highlight.lang.is_empty())
+            .then_some(highlight.lang)
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .and_then(|l| l.split_whitespace().next());
@@ -114,7 +117,7 @@ impl SyntaxHighlighterAdapter for MarkHighlighter {
             .or_else(|| ss.find_syntax_by_first_line(code));
 
         let Some(syntax) = syntax else {
-            output.write_all(html_escape(code).as_bytes())?;
+            output.write_str(&html_escape(code))?;
             return Ok(());
         };
         let mut gen_html = ClassedHTMLGenerator::new_with_class_style(syntax, ss, CLASS_STYLE);
@@ -123,30 +126,32 @@ impl SyntaxHighlighterAdapter for MarkHighlighter {
                 .parse_html_for_line_which_includes_newline(line)
                 .is_err()
             {
-                output.write_all(html_escape(code).as_bytes())?;
+                output.write_str(&html_escape(code))?;
                 return Ok(());
             }
         }
-        output.write_all(gen_html.finalize().as_bytes())
+        output.write_str(&gen_html.finalize())
     }
 
-    fn write_pre_tag(
+    fn write_pre_tag<'s>(
         &self,
-        output: &mut dyn Write,
-        _attributes: HashMap<String, String>,
-    ) -> std::io::Result<()> {
-        output.write_all(b"<div class=\"hl\"><pre>")
+        output: &mut dyn fmt::Write,
+        _highlight: &SyntaxHighlightMeta<'_>,
+        _attributes: BTreeMap<&str, Cow<'s, str>>,
+    ) -> fmt::Result {
+        output.write_str("<div class=\"hl\"><pre>")
     }
 
-    fn write_code_tag(
+    fn write_code_tag<'s>(
         &self,
-        output: &mut dyn Write,
-        attributes: HashMap<String, String>,
-    ) -> std::io::Result<()> {
+        output: &mut dyn fmt::Write,
+        _highlight: &SyntaxHighlightMeta<'_>,
+        attributes: BTreeMap<&str, Cow<'s, str>>,
+    ) -> fmt::Result {
         if let Some(cls) = attributes.get("class") {
             write!(output, "<code class=\"{}\">", html_escape(cls))
         } else {
-            output.write_all(b"<code>")
+            output.write_str("<code>")
         }
     }
 }
@@ -173,7 +178,7 @@ pub fn render_markdown_with_limit(text: &str, max_highlight_chars: usize) -> Str
     options.extension.table = true;
     options.extension.strikethrough = true;
     options.extension.autolink = false;
-    options.render.unsafe_ = false;
+    options.render.r#unsafe = false;
     options.render.escape = false;
 
     let adapter = MarkHighlighter {
