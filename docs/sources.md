@@ -161,14 +161,14 @@ Mark keeps your archive current on its own:
 
 - **On startup**, it runs one import pass.
 - **While running**, it watches for changes — cheaply fingerprinting the on-disk
-  sources every few seconds and running an **incremental** import only when
-  something actually changed (a session ends, updates, or appears).
+  sources (every 20 seconds by default) and running an **incremental** import only
+  when something actually changed (a session ends, updates, or appears).
 - **Manually**, click the **⟳** button to force a re-scan immediately.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `MARK_AUTO_SYNC` | `1` | `0` keeps the startup scan but disables polling and auto-retry |
-| `MARK_SYNC_INTERVAL` | `20` | Seconds between change checks (minimum 5) |
+| `MARK_SYNC_INTERVAL` | `20` | Seconds between change checks (minimum 1) |
 | `MARK_SYNC_RETRY_BASE` | `5` | Initial automatic retry delay in seconds |
 | `MARK_SYNC_RETRY_MAX` | `300` | Maximum automatic retry delay in seconds |
 

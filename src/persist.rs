@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::config::{CHUNK_OVERLAP_CHARS, Config, MAX_TAG_CHARS, SourceConfig};
+use crate::db::schema::SESSION_FTS_ROWS;
 use crate::db::set_meta_conn;
 use crate::{embeddings, enrich, model_pricing};
 
@@ -375,7 +376,7 @@ pub fn write_session_tx(conn: &Connection, cfg: &Config, session: &SessionInput)
         }
     }
     conn.execute(
-        "DELETE FROM search_index WHERE session_id = ?",
+        &format!("DELETE FROM search_index WHERE {SESSION_FTS_ROWS}"),
         params![sid],
     )?;
 

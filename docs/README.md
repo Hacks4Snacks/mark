@@ -26,7 +26,7 @@ These pages go deeper than the [project README](../README.md). Start with
 | [Collections](collections.md)                     | Auto-updating groups, pinning/excluding, overviews, ask-a-collection             |
 | [Usage & cost analytics](usage-and-cost.md)       | How spend, duration and tokens are computed; custom pricing                      |
 | [Maintaining model pricing](model-pricing-maintenance.md) | Registry ownership, audits, freshness gates, and update workflow          |
-| [Ask your history](ask.md)                        | Optional local-LLM Q&A over your archive via Ollama                              |
+| [Ask your history](ask.md)                        | Local Ollama Q&A and optional GitHub Copilot chats                               |
 | [Snippet & command library](library.md)           | Browse every code block and shell command Mark extracted                         |
 | [Managing your archive](managing-your-archive.md) | Add notes & files, import exports, hide/delete, tags, export to Markdown         |
 | [MCP server](mcp.md)                              | Expose your archive to Copilot CLI, Cline, Claude Desktop and other agents       |
@@ -36,9 +36,9 @@ These pages go deeper than the [project README](../README.md). Start with
 
 ## Core principles
 
-- **100% local.** Your conversations never leave your machine. There are no API
-  keys, no telemetry, and no network calls except to optional local services you
-  run yourself (Ollama).
+- **Local by default.** Indexing and search need no account. Local Ask uses
+  your configured Ollama endpoint. The [Copilot preview](ask.md#github-copilot-preview)
+  sends chat prompts and explicitly approved evidence to GitHub.
 - **No config required.** With nothing set, Mark auto-discovers your chat
   histories and indexes them. Everything is opt-in from there.
 - **Non-destructive.** Disabling a source or hiding a session never deletes

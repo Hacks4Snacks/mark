@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail};
@@ -29,6 +29,8 @@ pub struct IngestService {
     embeddings: Arc<EmbeddingEngine>,
     ingest_gate: Mutex<()>,
     semantic_verified: AtomicBool,
+    /// Highest chunk id covered by the last complete embedding pass in this process.
+    embedded_through: AtomicI64,
 }
 
 impl IngestService {
@@ -39,6 +41,7 @@ impl IngestService {
             embeddings,
             ingest_gate: Mutex::new(()),
             semantic_verified: AtomicBool::new(false),
+            embedded_through: AtomicI64::new(0),
         }
     }
 
@@ -151,12 +154,27 @@ impl IngestService {
         let _wlock = self.embeddings.lock_writer()?;
         let mut conn = self.db.conn()?;
 
-        {
+        let reset = {
             let tx = conn.transaction()?;
             set_meta_conn(&tx, "embed_pending", "1")?;
-            embeddings::prepare_index(&tx, meta)?;
+            let reset = embeddings::prepare_index(&tx, meta)?;
             tx.commit()?;
-        }
+            reset
+        };
+
+        // Rewriting a session gives its chunks new AUTOINCREMENT ids, so newer ids mark changed sessions.
+        let since = if reset || !self.semantic_verified() {
+            0
+        } else {
+            self.embedded_through.load(Ordering::SeqCst)
+        };
+        let scope = if since > 0 {
+            format!("session_id IN (SELECT session_id FROM chunks WHERE id > {since})")
+        } else {
+            "1".into()
+        };
+        let through: i64 =
+            conn.query_row("SELECT COALESCE(MAX(id), 0) FROM chunks", [], |r| r.get(0))?;
 
         conn.execute(
             "CREATE TEMP TABLE IF NOT EXISTS _mark_embed_candidates(id INTEGER PRIMARY KEY) WITHOUT ROWID",
@@ -166,13 +184,16 @@ impl IngestService {
         conn.execute(
             &format!(
                 "{}INSERT INTO _mark_embed_candidates(id) SELECT id FROM embedding_candidates",
-                embeddings::embedding_candidates_cte()
+                embeddings::embedding_candidates_cte(&scope)
             ),
             params![self.cfg.max_embed_chunks_per_session as i64],
         )?;
 
         let removed = conn.execute(
-            "DELETE FROM embeddings WHERE chunk_id NOT IN (SELECT id FROM _mark_embed_candidates)",
+            &format!(
+                "DELETE FROM embeddings WHERE {scope} \
+                 AND chunk_id NOT IN (SELECT id FROM _mark_embed_candidates)"
+            ),
             [],
         )?;
         if removed > 0 {
@@ -274,6 +295,7 @@ impl IngestService {
                 set_meta_conn(&tx, "embed_pending", "0")?;
             }
             tx.commit()?;
+            self.embedded_through.store(through, Ordering::SeqCst);
             self.semantic_verified.store(true, Ordering::SeqCst);
         }
 
@@ -317,7 +339,7 @@ impl IngestService {
                          LEFT JOIN embeddings e ON e.chunk_id = candidate.id \
                          AND e.fingerprint = ? AND e.model = ? AND e.dim = ? \
                          AND length(e.vector) = ? WHERE e.chunk_id IS NULL LIMIT 1",
-                            embeddings::embedding_candidates_cte()
+                            embeddings::embedding_candidates_cte("1")
                         ),
                         params![
                             self.cfg.max_embed_chunks_per_session as i64,
@@ -335,7 +357,7 @@ impl IngestService {
                             "{}SELECT 1 FROM embeddings e \
                          LEFT JOIN embedding_candidates candidate ON candidate.id = e.chunk_id \
                          WHERE candidate.id IS NULL LIMIT 1",
-                            embeddings::embedding_candidates_cte()
+                            embeddings::embedding_candidates_cte("1")
                         ),
                         params![self.cfg.max_embed_chunks_per_session as i64],
                         |r| r.get(0),

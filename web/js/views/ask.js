@@ -3,7 +3,7 @@
 // "Ask your history" view + the shared SSE streaming helper used by both the
 // global Ask view and collection-scoped Ask.
 
-import { api } from "../api.js";
+import { api, streamEvents } from "../api.js";
 import { showOnly, setLayoutWide, state } from "../state.js";
 import { $, $$, esc, sessionHash, srcMeta, toast, withTransition } from "../utils.js";
 import { icon } from "../icons.js";
@@ -30,6 +30,7 @@ export async function showAsk(opts = {}) {
   if (leaving) withTransition(apply);
   else apply();
   if (!opts.fromHash) location.hash = "#/ask";
+  if ($("#askLocal").hidden) return;
   checkAskStatus();
   renderAskExamples();
   setTimeout(() => $("#askInput")?.focus(), 60);
@@ -73,7 +74,7 @@ async function checkAskStatus() {
 }
 
 export async function submitAsk() {
-  if (askBusy) return;
+  if (askBusy || $("#askLocal").hidden) return;
   const q = $("#askInput").value.trim();
   if (!q) return;
   const ex = $("#askExamples");
@@ -87,6 +88,18 @@ export async function submitAsk() {
   askBusy = false;
 }
 
+export async function renderReply(raw, answerEl, signal) {
+  const response = await api("/api/render", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: raw }), signal,
+  });
+  const safe = document.createElement("template");
+  safe.innerHTML = response.html;
+  safe.content.querySelectorAll("img, picture, video, audio, source, iframe, object, embed").forEach(node => node.remove());
+  answerEl.replaceChildren(safe.content.cloneNode(true));
+}
+
 // Shared SSE streaming for both global Ask and collection-scoped Ask.
 export async function streamAsk(url, body, els) {
   const { answerEl, sourcesEl, sendBtn } = els;
@@ -96,43 +109,20 @@ export async function streamAsk(url, body, els) {
   let raw = "";
   let explicitCitations = null;
   try {
-    const resp = await fetch(url, {
+    for await (const ev of streamEvents(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    });
-    if (!resp.ok || !resp.body) throw new Error("Ask failed (" + resp.status + ")");
-    const reader = resp.body.getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const parts = buf.split("\n\n");
-      buf = parts.pop();
-      for (const p of parts) {
-        const line = p.trim();
-        if (!line.startsWith("data:")) continue;
-        const ev = JSON.parse(line.slice(5).trim());
-        if (ev.type === "sources") renderAskSourcesInto(sourcesEl, ev.sources, ev.retrieval);
-        else if (ev.type === "token") { raw += ev.text; answerEl.textContent = raw; answerEl.scrollTop = answerEl.scrollHeight; }
-        else if (ev.type === "citations") explicitCitations = ev.citations || [];
-        else if (ev.type === "error") { toast(ev.error, true); raw += "\n\n" + ev.error; answerEl.textContent = raw; }
-      }
+    })) {
+      if (ev.type === "sources") renderAskSourcesInto(sourcesEl, ev.sources, ev.retrieval);
+      else if (ev.type === "token") { raw += ev.text; answerEl.textContent = raw; answerEl.scrollTop = answerEl.scrollHeight; }
+      else if (ev.type === "citations") explicitCitations = ev.citations || [];
+      else if (ev.type === "error") { toast(ev.error, true); raw += "\n\n" + ev.error; answerEl.textContent = raw; }
     }
     if (raw.trim()) {
       let rendered = false;
       try {
-        const r = await api("/api/render", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: raw }),
-        });
-        const safe = document.createElement("template");
-        safe.innerHTML = r.html;
-        safe.content.querySelectorAll("img, picture, video, audio, source, iframe, object, embed").forEach((node) => node.remove());
-        answerEl.replaceChildren(safe.content.cloneNode(true));
+        await renderReply(raw, answerEl);
         rendered = true;
       } catch (_) { /* keep plain text */ }
       markCitedSources(sourcesEl, answerEl, raw, rendered, explicitCitations);

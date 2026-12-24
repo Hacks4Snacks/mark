@@ -1,3 +1,6 @@
+/// Finds a session's `search_index` rows by index; FTS5 can only scan for `session_id` (stored as `c4`).
+pub const SESSION_FTS_ROWS: &str = "rowid IN (SELECT id FROM search_index_content WHERE c4 = ?)";
+
 pub const CURATED_SOLUTIONS_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS curated_solutions (
     id                TEXT PRIMARY KEY,
@@ -191,6 +194,8 @@ CREATE TABLE IF NOT EXISTS source_file_stat (
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id);
 CREATE INDEX IF NOT EXISTS idx_chunks_session ON chunks(session_id);
 CREATE INDEX IF NOT EXISTS idx_files_session ON session_files(session_id);
+CREATE INDEX IF NOT EXISTS idx_code_blocks_session ON code_blocks(session_id);
+CREATE INDEX IF NOT EXISTS idx_documents_session ON documents(session_id);
 CREATE INDEX IF NOT EXISTS idx_tags_session ON tags(session_id);
 CREATE INDEX IF NOT EXISTS idx_tags_tag_session ON tags(tag, session_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_repo ON sessions(repository);
@@ -207,6 +212,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(
     turn_index  UNINDEXED,
     tokenize = 'porter unicode61'
 );
+CREATE INDEX IF NOT EXISTS idx_search_session ON search_index_content(c4);
 
 CREATE TABLE IF NOT EXISTS curated_solutions (
     id                TEXT PRIMARY KEY,

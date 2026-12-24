@@ -71,6 +71,10 @@ fn status_payload(state: &AppState, semantic: Option<&Value>) -> ApiResult<Value
             Value::String(state.cfg.resume_command.clone()),
         );
         obj.insert("ask_enabled".into(), Value::Bool(state.cfg.enable_ask));
+        obj.insert(
+            "copilot_enabled".into(),
+            Value::Bool(state.cfg.copilot.is_some()),
+        );
     }
     Ok(st)
 }

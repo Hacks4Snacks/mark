@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::attachments;
 use crate::config::Config;
 use crate::db::Db;
+use crate::db::schema::SESSION_FTS_ROWS;
 use crate::embeddings;
 use crate::ingest::IngestService;
 use crate::search::row_to_json_map;
@@ -110,7 +111,7 @@ pub fn purge(cfg: &Config, db: &Db, ingest: &IngestService, session_id: &str) ->
         params![session_id, source, content_hash],
     )?;
     tx.execute(
-        "DELETE FROM search_index WHERE session_id = ?",
+        &format!("DELETE FROM search_index WHERE {SESSION_FTS_ROWS}"),
         params![session_id],
     )?;
     let had_vectors = tx
@@ -166,7 +167,7 @@ fn sync_fts_tags(conn: &Connection, session_id: &str) -> Result<()> {
     };
     let tag_text = tags.join(" ");
     conn.execute(
-        "UPDATE search_index SET tags = ? WHERE session_id = ?",
+        &format!("UPDATE search_index SET tags = ? WHERE {SESSION_FTS_ROWS}"),
         params![tag_text, session_id],
     )?;
     Ok(())

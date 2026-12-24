@@ -1,9 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { streamEvents } from "../web/js/api.js";
 import { state } from "../web/js/state.js";
 import { doSearch, run } from "../web/js/views/list.js";
 import { currentRule } from "../web/js/views/collections.js";
 import { loadUsage } from "../web/js/views/usage.js";
+
+test("Ask streams preserve split characters, ignore keepalives and cancel on Stop", async context => {
+  let cancelled = false;
+  const bytes = new TextEncoder().encode(': keep-alive\r\n\r\ndata: {"type":"token","text":"caf\u00e9"}\r\n\r\ndata: {"type":"done"}\n\n');
+  const body = new ReadableStream({
+    start(controller) { for (const byte of bytes) controller.enqueue(Uint8Array.of(byte)); },
+    cancel() { cancelled = true; },
+  });
+  context.mock.method(globalThis, "fetch", async () => new Response(body));
+  for await (const event of streamEvents("/api/ask", { method: "POST" })) {
+    assert.deepEqual(event, { type: "token", text: "caf\u00e9" });
+    break;
+  }
+  assert.equal(cancelled, true);
+});
 
 function setupList(context) {
   const initial = { ...state };

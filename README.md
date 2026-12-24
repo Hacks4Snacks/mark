@@ -9,7 +9,7 @@
 <p align="center">
   <img alt="Rust" src="https://img.shields.io/badge/rust-2024-8b5cf6.svg" />
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-8b5cf6.svg" /></a>
-  <img alt="Runs locally" src="https://img.shields.io/badge/data-100%25%20local-success.svg" />
+  <img alt="Local by default" src="https://img.shields.io/badge/data-local%20by%20default-success.svg" />
 </p>
 
 <p align="center">
@@ -112,7 +112,7 @@ Full guides live in [`docs/`](docs/README.md):
 | [Searching & filtering](docs/searching.md)             | Search modes, facets, sorting, related sessions       |
 | [Collections](docs/collections.md)                     | Auto-updating groups, pin/exclude, ask-a-collection   |
 | [Usage & cost](docs/usage-and-cost.md)                 | Dashboards, real vs estimated metrics, custom pricing |
-| [Ask your history](docs/ask.md)                        | Local RAG (Ollama), off by default                    |
+| [Ask your history](docs/ask.md)                        | Local Ask and opt-in GitHub Copilot chat              |
 | [Snippet & command library](docs/library.md)           | Browse code and commands across sessions              |
 | [Sources & syncing](docs/sources.md)                   | Supported sources, overrides, sync behaviour          |
 | [Managing your archive](docs/managing-your-archive.md) | Notes, uploads, tags, hide, delete, export            |
@@ -246,6 +246,11 @@ Override the model with `MARK_OLLAMA_MODEL` or the endpoint with
 appear; when it's enabled but Ollama isn't reachable, duration analysis remains
 available and the view shows setup guidance for narrative questions.
 
+The [GitHub Copilot preview](docs/ask.md#github-copilot-preview) is a separate
+opt-in build and provider. It supports multi-turn chat without Ollama. Sign-in
+alone grants no access to your archive. Only messages in that chat and excerpts
+you explicitly approve can be sent to Copilot.
+
 ## Collections
 
 **Collections** group related conversations so a long-running effort (*"the
@@ -265,7 +270,8 @@ that the rule missed, or remove one it shouldn't include, and that choice
 - **Ask this collection:** the optional local *Ask* (see below) can be scoped to
   just one collection, so answers are drawn only from those conversations.
 
-Collections live in the same local SQLite database; nothing leaves your machine.
+Collections live in the same local SQLite database. Creating a collection does
+not share its contents with an AI provider.
 
 ## Snippet & command library
 
@@ -287,12 +293,13 @@ Markdown**. See [Managing your archive](docs/managing-your-archive.md).
 
 Mark is built to keep your history yours:
 
-- **100% local:** no telemetry, no accounts, no API keys. Search, embeddings,
-  summaries, and topic tags are all generated on-device.
+- **Local by default:** no account or API key is required. Search, embeddings,
+  archive summaries and topic tags are generated on-device.
 - **Read-only sources:** your original chat stores are never modified; Mark only
   writes its own index under `~/.mark/`.
-- **Localhost only:** the server binds to `127.0.0.1`. The sole optional network
-  calls are to a local Ollama server *you* run for *Ask*.
+- **Localhost by default:** the server binds to `127.0.0.1`. Local Ask uses
+  the configured Ollama endpoint. Enabling Copilot requires a separate build,
+  explicit sign-in and separate approval for any history shared with GitHub.
 
 To wipe everything, stop Mark and delete the data directory (`rm -rf ~/.mark`);
 your source conversations are untouched.
