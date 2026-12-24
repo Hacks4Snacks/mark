@@ -9,6 +9,19 @@ From v0.2.0 onward, entries are generated automatically by
 [release-please](https://github.com/googleapis/release-please) from Conventional
 Commits.
 
+## [0.7.0](https://github.com/Hacks4Snacks/mark/compare/v0.6.0...v0.7.0) (2026-12-24)
+
+
+### Features
+
+* copilot integration feature support ([#50](https://github.com/Hacks4Snacks/mark/issues/50)) ([b953997](https://github.com/Hacks4Snacks/mark/commit/b953997d5d88c91f0ade55e06d2b9952180a5120))
+* Rewrite Backend in Rust ([#46](https://github.com/Hacks4Snacks/mark/issues/46)) ([52168da](https://github.com/Hacks4Snacks/mark/commit/52168da309eb5329d2c5554aee5130d1593cde6c))
+
+
+### Bug Fixes
+
+* uplift dependencies ([#49](https://github.com/Hacks4Snacks/mark/issues/49)) ([3f7eee4](https://github.com/Hacks4Snacks/mark/commit/3f7eee45a92ffebc2dfae9e28fb36f50f1ee62b1))
+
 ## [0.6.0](https://github.com/Hacks4Snacks/mark/compare/v0.5.0...v0.6.0) (2026-10-02)
 
 
