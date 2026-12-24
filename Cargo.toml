@@ -1,6 +1,6 @@
 [package]
 name = "mark"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "Mark — Multi-session Agent Recall Keeper: a local, private, searchable archive of your AI coding chats with hybrid semantic search."
 license = "MIT"
