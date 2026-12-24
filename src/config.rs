@@ -102,6 +102,12 @@ impl SourceConfig {
 }
 
 #[derive(Debug, Clone)]
+pub struct CopilotConfig {
+    pub client_id: String,
+    pub runtime: PathBuf,
+}
+
+#[derive(Debug, Clone)]
 pub struct Config {
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
@@ -112,6 +118,7 @@ pub struct Config {
     pub host: String,
     pub port: u16,
     pub enable_ask: bool,
+    pub copilot: Option<CopilotConfig>,
     pub ollama_url: String,
     pub ollama_model: String,
     pub ask_num_ctx_cap: usize,
@@ -265,6 +272,13 @@ impl Config {
             host: env::var("MARK_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
             port: env_int("MARK_PORT", 8765, Some(1), Some(65535))? as u16,
             enable_ask: env_flag("MARK_ENABLE_ASK", false),
+            copilot: env_flag("MARK_ENABLE_COPILOT", false).then(|| CopilotConfig {
+                client_id: env::var("MARK_COPILOT_CLIENT_ID")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                runtime: expand_tilde(&env::var("MARK_COPILOT_RUNTIME").unwrap_or_default()),
+            }),
             ollama_url: env::var("MARK_OLLAMA_URL")
                 .unwrap_or_else(|_| "http://localhost:11434".into())
                 .trim_end_matches('/')
@@ -340,7 +354,7 @@ impl Config {
             resume_command: env::var("MARK_RESUME_CMD")
                 .unwrap_or_else(|_| "copilot --resume {id}".into()),
             auto_sync: env_flag("MARK_AUTO_SYNC", true),
-            sync_interval: env_int("MARK_SYNC_INTERVAL", 5, Some(1), Some(86_400))? as u64,
+            sync_interval: env_int("MARK_SYNC_INTERVAL", 20, Some(1), Some(86_400))? as u64,
             sync_retry_base: env_float("MARK_SYNC_RETRY_BASE", 5.0, Some(0.1), Some(86_400.0))?,
             sync_retry_max: env_float("MARK_SYNC_RETRY_MAX", 300.0, Some(0.1), Some(604_800.0))?,
             embed_model: env::var("MARK_EMBED_MODEL")
@@ -434,6 +448,7 @@ impl Config {
             host: "127.0.0.1".into(),
             port: 8765,
             enable_ask: false,
+            copilot: None,
             ollama_url: "http://localhost:11434".into(),
             ollama_model: String::new(),
             ask_num_ctx_cap: 16384,
@@ -454,7 +469,7 @@ impl Config {
             session_state_dir: PathBuf::from("/nonexistent/session-state"),
             resume_command: "copilot --resume {id}".into(),
             auto_sync: false,
-            sync_interval: 5,
+            sync_interval: 20,
             sync_retry_base: 5.0,
             sync_retry_max: 300.0,
             embed_model: "builtin-hash".into(),
@@ -480,6 +495,24 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
+        if let Some(copilot) = &self.copilot {
+            if !cfg!(feature = "copilot") {
+                bail!("MARK_ENABLE_COPILOT requires a build with --features copilot");
+            }
+            if !self.enable_ask || !matches!(self.host.as_str(), "127.0.0.1" | "[::1]") {
+                bail!(
+                    "Copilot requires MARK_ENABLE_ASK=1 and a loopback MARK_HOST (127.0.0.1 or [::1])"
+                );
+            }
+            if copilot.client_id.is_empty() {
+                bail!("Copilot requires MARK_COPILOT_CLIENT_ID");
+            }
+            if !copilot.runtime.is_absolute() || !copilot.runtime.is_file() {
+                bail!(
+                    "MARK_COPILOT_RUNTIME must be an absolute path to the copilot-runtime executable"
+                );
+            }
+        }
         if self.max_chunk_chars <= CHUNK_OVERLAP_CHARS {
             bail!(
                 "MARK_MAX_CHUNK_CHARS must be greater than the {} character overlap",

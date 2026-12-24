@@ -32,6 +32,8 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: clippy (no default features)
         run: cargo clippy --all-targets --locked --no-default-features -- -D warnings
+      - name: clippy (optional Copilot)
+        run: cargo clippy --all-targets --locked --features copilot -- -D warnings
 
   pricing-registry:
     name: Model pricing registry
@@ -55,13 +57,15 @@ jobs:
             flags: ""
           - label: no-default-features
             flags: "--no-default-features"
+          - label: copilot
+            flags: "--no-default-features --features copilot"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Run Rust unit & integration tests
         run: cargo test --locked ${{ matrix.flags }}
-      - name: Test search request ordering and repository grouping
+      - name: Test browser search, usage and Ask streams
         if: matrix.label == 'default-semantic'
         run: node --test tests/search-list.test.mjs
 

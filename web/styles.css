@@ -864,8 +864,8 @@ select { width: 100%; background: var(--surface-2); border: 1px solid var(--bord
 .ask-ex { text-align: left; background: var(--surface-2); border: 1px solid var(--border); border-radius: 11px; padding: 9px 14px; color: var(--text); font-size: 13px; cursor: pointer; transition: all var(--speed); }
 .ask-ex:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); transform: translateY(-1px); box-shadow: var(--shadow); }
 .ask-form { display: flex; gap: 10px; align-items: stretch; margin-bottom: 14px; }
-#askInput { flex: 1 1 0; min-width: 0; resize: vertical; min-height: 46px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 11px; padding: 12px 14px; color: var(--text); font-size: 14px; font-family: inherit; line-height: 1.5; }
-#askInput:focus { outline: none; border-color: var(--accent); }
+#askInput, #cpInput { flex: 1 1 0; min-width: 0; resize: vertical; min-height: 46px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 11px; padding: 12px 14px; color: var(--text); font-size: 14px; font-family: inherit; line-height: 1.5; }
+#askInput:focus, #cpInput:focus { outline: none; border-color: var(--accent); }
 .ask-form .btn { flex: none; align-self: stretch; padding: 0 22px; white-space: nowrap; }
 .ask-status { border: 1px solid var(--border); background: var(--surface-2); border-radius: 11px; padding: 14px 16px; color: var(--muted); font-size: 13px; line-height: 1.6; margin-bottom: 16px; }
 .ask-status a { color: var(--accent); }
@@ -894,6 +894,58 @@ select { width: 100%; background: var(--surface-2); border: 1px solid var(--bord
 .ask-answer.md { white-space: normal; }
 .ask-answer.md.streaming { white-space: pre-wrap; }
 @keyframes blink { 50% { opacity: 0; } }
+
+#askProviders { width: fit-content; max-width: 100%; margin-bottom: 20px; }
+#askProviders button { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; }
+#copilotView { overflow-wrap: anywhere; }
+#copilotView h2 { letter-spacing: 0; }
+#copilotView .btn:disabled { opacity: .55; cursor: default; transform: none; }
+.cp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; }
+#cpAccount, #cpAccess { margin-right: auto; color: var(--muted); }
+#cpApproved { flex: 1; min-width: 140px; }
+#cpApproved summary { color: var(--accent); cursor: pointer; }
+#cpApproved[open] { flex-basis: 100%; }
+#cpApproved > div { max-height: 32dvh; overflow-y: auto; }
+#cpApproved[open] ~ #cpRevoke { margin-left: auto; }
+#cpAccount { color: var(--text); font-weight: 600; }
+#cpAccount::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); margin-right: 8px; }
+#cpCode { padding: 7px 12px; border-radius: var(--r-xs); background: var(--chip); font: 600 18px var(--mono); user-select: all; }
+.cp-access { border-block: 1px solid var(--border); margin-top: 12px; padding-block: 8px; min-height: 52px; }
+#cpPick, #cpRevoke, #cpApprove, .cp-citation a, .cp-excerpt a, .cp-text a { color: var(--accent); }
+#cpPicker { margin-block: 16px; }
+#cpPreviewForm { display: grid; grid-template-columns: minmax(126px, .65fr) repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 12px; }
+#cpPreviewForm:has(#cpKind option[value="session"]:checked) { grid-template-columns: minmax(115px, .65fr) repeat(3, minmax(0, 1fr)) auto; }
+#cpPreviewForm label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+#cpPreviewForm :is(input, select, button) { height: 40px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-xs); background: var(--surface); color: var(--text); font-size: 13px; }
+#cpPassages, #cpTranscript { overflow: auto; overscroll-behavior: contain; max-height: min(50dvh, 620px); }
+#cpPassages:not(:empty) { margin-block: 12px; }
+.cp-excerpt { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; padding: 12px 4px; border-bottom: 1px solid var(--border); }
+.cp-excerpt label { font-weight: 600; margin-right: auto; cursor: pointer; }
+.cp-excerpt input { accent-color: var(--accent); width: 16px; height: 16px; vertical-align: text-bottom; }
+.cp-excerpt p, .cp-citation p { flex-basis: 100%; white-space: pre-wrap; margin: 0; color: var(--muted); font-size: 13px; }
+.cp-turn { padding: 16px 8px; border-bottom: 1px solid var(--border-soft); }
+.cp-turn > strong { font-size: 13px; }
+.cp-turn:nth-child(even) > strong { color: var(--accent); }
+.cp-text { margin-top: 6px; white-space: pre-wrap; }
+.cp-text.md { white-space: normal; }
+.cp-text.streaming::after { content: ""; display: inline-block; width: 6px; height: 1em; vertical-align: text-bottom; background: var(--accent); animation: blink 1s steps(2) infinite; }
+.cp-citation { font-size: 13px; margin: 10px 0 0; }
+.cp-citation summary { cursor: pointer; }
+.cp-citation p { padding: 8px 16px; }
+#cpForm { margin-top: 16px; }
+#cpForm button { width: 104px; padding-inline: 8px; }
+#cpNotice { font-size: 13px; color: var(--muted); }
+@media (max-width: 760px) {
+  #cpPicker #cpPreviewForm, #cpPicker #cpPreviewForm:has(#cpKind option:checked) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #cpAccount { width: 100%; }
+  #askProviders { width: 100%; }
+  #askProviders button { flex: 1; padding-inline: 5px; }
+}
+@media (max-width: 440px) {
+  #cpPicker #cpPreviewForm, #cpPicker #cpPreviewForm:has(#cpKind option:checked) { grid-template-columns: minmax(0, 1fr); }
+  #askProviders .bi { display: none; }
+  #cpForm button { width: 76px; }
+}
 
 @media (max-width: 1536px) {
   .topbar { gap: 12px; }

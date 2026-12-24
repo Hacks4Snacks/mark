@@ -6,10 +6,11 @@ Quick answers to common questions. If something here doesn't cover it, the
 ## Privacy & data
 
 **Does anything leave my machine?**
-No. Mark runs 100% locally — no telemetry, no accounts, no API keys. The only
-network calls are to optional local services *you* run (an Ollama server for
-[Ask](ask.md)). Search, embeddings, summaries, and topic tags are all generated
-on-device.
+Indexing and search run locally. Initial model downloads can use the network.
+Local [Ask](ask.md) sends your question and context to the configured Ollama
+endpoint, which defaults to localhost. The separate [GitHub Copilot preview](ask.md#github-copilot-preview)
+sends your Copilot messages and any approved excerpts to GitHub. It is off by
+default. Signing in alone does not grant access to Mark history.
 
 **Does Mark modify my original chat history?**
 No. Sources are read **read-only**; live databases are read as a consistent

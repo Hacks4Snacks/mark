@@ -1,5 +1,7 @@
 pub mod ask;
 pub mod collections;
+#[cfg(feature = "copilot")]
+mod copilot;
 pub mod search;
 pub mod sessions;
 pub mod sources;
@@ -244,6 +246,10 @@ pub fn build_router(state: AppState) -> Router {
 
     if state.cfg.enable_ask {
         router = router.merge(ask::router());
+        #[cfg(feature = "copilot")]
+        if state.cfg.copilot.is_some() {
+            router = router.merge(copilot::router(state.cfg.port));
+        }
     }
 
     router

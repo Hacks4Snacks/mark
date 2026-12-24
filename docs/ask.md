@@ -2,10 +2,10 @@
 
 The **✦ Ask** view lets you ask questions about your own past conversations in
 plain English and get a **cited** answer synthesised from the most relevant
-sessions. It's a retrieval-augmented generation (RAG) feature that runs entirely
-on your machine.
+sessions. The default provider uses local retrieval and Ollama. The optional
+[GitHub Copilot preview](#github-copilot-preview) is a separate cloud chat.
 
-> **Disabled by default, optional, and fully local.** Ask is still being refined,
+> **Disabled by default.** Local Ask is still being refined,
 > so it ships **off** — turn it on by setting `MARK_ENABLE_ASK=1` before starting
 > Mark. While it's disabled the **✦ Ask** button and view never appear and its API
 > routes stay unmounted. Structured duration analysis works directly from stored
@@ -38,7 +38,68 @@ evidence to that configured endpoint.
 4. Open Mark → **✦ Ask**. Duration analysis works immediately; Ollama enables
    narrative lookups and summaries.
 
-## How it works
+## GitHub Copilot preview
+
+This opt-in source build uses the [official Copilot SDK for Rust](https://github.com/microsoft/copilot-sdk/tree/v2.0.16/rust).
+The regular build and Docker image do not include it. It does not require Ollama
+or use your Copilot CLI or `gh` sign-in. Live account compatibility must be
+verified with your GitHub App and organization before using real history.
+
+1. Use Rust 1.94 or later and, on Linux, the system OpenSSL 3 development files.
+   Supply the matching [1.0.129 runtime package](https://github.com/github/copilot-cli/releases/tag/v1.0.129)
+   for SDK 2.0.16, for example `github-copilot-1.0.129-darwin-arm64.tgz` on
+   Apple silicon. Verify the release checksum before extracting. Keep
+   `copilot-runtime`, `runtime.node` and the other package assets together
+   under `package/prebuilds/<platform>/`. Use the absolute path to the
+   trusted runtime executable, not an interactive `copilot` shell alias.
+2. Register a GitHub App with [device flow enabled](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app#using-the-device-flow-to-generate-a-user-access-token).
+   Use the public client ID, **not** an app secret or personal access token.
+   Mark does not request repository access. Your account must have a Copilot
+   plan and your organization must allow the app, runtime and model.
+3. Start Mark on loopback, replacing the client ID and runtime path:
+
+   ```bash
+   MARK_ENABLE_ASK=1 MARK_ENABLE_COPILOT=1 \
+   MARK_COPILOT_CLIENT_ID='<app-client-id>' \
+   MARK_COPILOT_RUNTIME='/absolute/path/to/copilot-runtime' \
+   cargo run --locked --features copilot --bin mark
+   ```
+
+   With the same environment variables, `./run.sh` adds the feature for
+   `MARK_ENABLE_COPILOT=1`. For Make use `make run CARGO_FLAGS='--features copilot'`.
+
+4. In **Ask**, choose **GitHub Copilot** and **Sign in with GitHub**. Enter
+   the short code on GitHub. Mark checks the SDK's authenticated account,
+   plan, model policy and quota before enabling chat. Requests can consume
+   [Copilot usage](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing).
+   A plan or quota snapshot does not guarantee a particular model will answer.
+   A denial, outage or limit never switches providers automatically.
+
+**Sharing is separate from signing in.** By default only the prompts you enter
+in this Copilot chat are sent as user content. To share evidence, before the
+first message choose **Share history**, pick one session, collection or exact
+repository, enter an evidence query and select **Preview**. Check the exact
+excerpts you want to authorize and choose **Share selected excerpts**.
+Only those numbered texts are available to the read-only `mark_read` tool:
+at most six excerpts of 1,200 characters each, at most three per session.
+Titles and source IDs are used for links locally. Text itself may contain
+sensitive information. There is no automatic redaction.
+
+Mark rechecks visibility, membership and the approved text before each turn
+and tool call. Hidden sessions, disabled sources, uploaded documents and
+independent Library solutions are excluded. The tool cannot request additional
+IDs or run archived commands. Follow numbered citations back to original turns.
+
+**Stop** interrupts a reply. **Revoke access** and **New chat** invalidate
+the previous chat and its approval. **Sign out** disconnects this tab and
+stops its runtime. These actions cannot recall content already sent to GitHub.
+To revoke the app's GitHub authorization, use GitHub's application settings.
+The GitHub token stays server-side; a temporary local runtime directory can
+contain session state until sign-out or expiry. Mark keeps the tab handle in
+memory only. Reloading requires a new sign-in. Local drafts and results are
+never forwarded, and collection-page Ask remains local.
+
+## How local Ask works
 
 When you ask a question, Mark:
 
@@ -88,8 +149,8 @@ works in collection-scoped Ask. Summary/document evidence keeps the existing
 for matching-turn navigation, large-turn excerpts, and copyable evidence links.
 
 The model is instructed to answer **only** from your excerpts and to say plainly
-when the answer isn't in your history — rather than guessing. Your archive never
-leaves your machine.
+when the answer isn't in your history — rather than guessing. Local Ask sends
+evidence only to the configured Ollama endpoint.
 
 ## Model selection
 

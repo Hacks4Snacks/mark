@@ -27,7 +27,7 @@ Precedence for source settings is: built-in default < `sources.toml` < env vars.
 | Variable               | Default | Purpose                                                        |
 |------------------------|---------|----------------------------------------------------------------|
 | `MARK_AUTO_SYNC`       | `1`     | `0` keeps the startup scan but disables polling and auto-retry |
-| `MARK_SYNC_INTERVAL`   | `5`     | Seconds between source-change checks (minimum 1)               |
+| `MARK_SYNC_INTERVAL`   | `20`    | Seconds between source-change checks (minimum 1)               |
 | `MARK_SYNC_RETRY_BASE` | `5`     | Initial automatic retry delay in seconds                       |
 | `MARK_SYNC_RETRY_MAX`  | `300`   | Maximum automatic retry delay in seconds                       |
 
@@ -111,6 +111,18 @@ Numeric settings are validated at startup with named errors. In particular,
 `MARK_MAX_CHUNK_CHARS` must exceed the 200-character chunk overlap,
 per-session Ask passages cannot exceed the total candidate count, and reserved
 answer tokens must be smaller than the configured context ceiling.
+
+## GitHub Copilot preview
+
+The [Copilot provider](ask.md#github-copilot-preview) requires a build with
+`--features copilot`, `MARK_ENABLE_ASK=1` and a loopback listener. It is
+independent of the Copilot CLI history source and MCP server.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `MARK_ENABLE_COPILOT` | `0` | Make GitHub Copilot available in Ask; does not sign in or share history |
+| `MARK_COPILOT_CLIENT_ID` | unset | Public client ID of a GitHub App with device flow enabled |
+| `MARK_COPILOT_RUNTIME` | unset | Absolute path to the trusted matching `copilot-runtime` executable |
 
 ## Uploads & attachments
 

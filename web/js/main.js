@@ -22,6 +22,7 @@ import {
 import { setupLibrary, showLibrary } from "./views/library.js";
 import { loadUsage, showUsage } from "./views/usage.js";
 import { showAsk, submitAsk } from "./views/ask.js";
+import { setCopilotEnabled } from "./views/copilot.js";
 import { closePalette, isPaletteOpen, openPalette, setupPalette } from "./palette.js";
 
 // ---------- status, reindex & live auto-sync ----------
@@ -49,6 +50,7 @@ async function observeStatus(st) {
   observeSourceHealth(st);
   if (st.resume_cmd) state.resumeCmd = st.resume_cmd;
   state.askEnabled = !!st.ask_enabled;
+  setCopilotEnabled(state.askEnabled && !!st.copilot_enabled);
   applyAskVisibility();
   statusReady = true;
   $("#reindexBtn").disabled = false;

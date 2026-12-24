@@ -645,21 +645,37 @@ pub fn activate_index(conn: &Connection, meta: &EmbedderMeta) -> Result<i64> {
     bump_generation(conn)
 }
 
-pub fn embedding_candidates_cte() -> &'static str {
-    "WITH embed_policy(max_chunks) AS (VALUES (?)), \
+/// Picks every chunk of a session within the cap, otherwise one per equal slice of the session.
+/// A slice keeps a chunk that already has a vector, so a growing chat does not re-embed its sample.
+/// `scope` is a SQL condition on `chunks` limiting which sessions are planned (`"1"` for all).
+pub fn embedding_candidates_cte(scope: &str) -> String {
+    format!(
+        "WITH embed_policy(max_chunks) AS (VALUES (?)), \
      ranked_chunks AS ( \
-       SELECT c.id, \
+       SELECT c.id, c.session_id, \
               ROW_NUMBER() OVER (PARTITION BY c.session_id ORDER BY c.id) AS chunk_rank, \
               COUNT(*) OVER (PARTITION BY c.session_id) AS chunk_count \
-       FROM chunks c \
+       FROM chunks c WHERE {scope} \
+     ), sliced_chunks AS ( \
+       SELECT id, session_id, chunk_rank, \
+              (chunk_rank - 1) * (max_chunks - 1) / (chunk_count - 1) AS slice, \
+              ABS(2 * ((chunk_rank - 1) * (max_chunks - 1) % (chunk_count - 1)) \
+                  - (chunk_count - 1)) AS off_center \
+       FROM ranked_chunks CROSS JOIN embed_policy \
+       WHERE max_chunks > 0 AND chunk_count > max_chunks \
      ), embedding_candidates AS ( \
-       SELECT ranked_chunks.id FROM ranked_chunks CROSS JOIN embed_policy \
-       WHERE max_chunks <= 0 OR chunk_count <= max_chunks OR chunk_rank = 1 OR ( \
-         chunk_count > 1 AND max_chunks > 1 AND \
-         CAST((chunk_rank - 1) * (max_chunks - 1) / (chunk_count - 1) AS INTEGER) > \
-         CAST((chunk_rank - 2) * (max_chunks - 1) / (chunk_count - 1) AS INTEGER) \
-       ) \
+       SELECT id FROM ranked_chunks CROSS JOIN embed_policy \
+       WHERE max_chunks <= 0 OR chunk_count <= max_chunks \
+       UNION ALL \
+       SELECT id FROM ( \
+         SELECT s.id, ROW_NUMBER() OVER ( \
+           PARTITION BY s.session_id, s.slice \
+           ORDER BY s.chunk_rank > 1, e.chunk_id IS NULL, s.off_center, s.id \
+         ) AS preference \
+         FROM sliced_chunks s LEFT JOIN embeddings e ON e.chunk_id = s.id \
+       ) WHERE preference = 1 \
      ) "
+    )
 }
 
 pub fn index_coverage(conn: &Connection, cfg: &Config, fingerprint: Option<&str>) -> Result<Value> {
@@ -695,7 +711,7 @@ pub fn index_coverage(conn: &Connection, cfg: &Config, fingerprint: Option<&str>
          FROM embedding_candidates candidate LEFT JOIN embeddings e \
          ON e.chunk_id = candidate.id AND e.fingerprint = ? AND e.model = ? \
          AND e.dim = ? AND length(e.vector) = ?",
-        embedding_candidates_cte()
+        embedding_candidates_cte("1")
     );
 
     let (eligible, embedded, total, keyword, stored): (i64, i64, i64, i64, i64) = conn.query_row(
@@ -764,7 +780,8 @@ mod tests {
     fn embedding_candidates_cte_supports_uncapped_zero_and_sampling() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE chunks(id INTEGER PRIMARY KEY, session_id TEXT NOT NULL);",
+            "CREATE TABLE chunks(id INTEGER PRIMARY KEY, session_id TEXT NOT NULL);
+             CREATE TABLE embeddings(chunk_id INTEGER PRIMARY KEY);",
         )
         .unwrap();
         for i in 1..=25 {
@@ -773,12 +790,70 @@ mod tests {
         }
         let sql = format!(
             "{}SELECT COUNT(*) FROM embedding_candidates",
-            embedding_candidates_cte()
+            embedding_candidates_cte("1")
         );
         let uncapped: i64 = conn.query_row(&sql, params![0i64], |r| r.get(0)).unwrap();
         assert_eq!(uncapped, 25);
 
         let capped: i64 = conn.query_row(&sql, params![5i64], |r| r.get(0)).unwrap();
         assert_eq!(capped, 5);
+    }
+
+    #[test]
+    fn growing_session_keeps_most_of_its_sampled_vectors() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE chunks(id INTEGER PRIMARY KEY, session_id TEXT NOT NULL);
+             CREATE TABLE embeddings(chunk_id INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+        let sample = |cap: i64| -> Vec<i64> {
+            conn.prepare(&format!(
+                "{}SELECT id FROM embedding_candidates ORDER BY id",
+                embedding_candidates_cte("1")
+            ))
+            .unwrap()
+            .query_map(params![cap], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let mut added = 0;
+        for last in 1..=400i64 {
+            conn.execute("INSERT INTO chunks VALUES (?, 's1')", params![last])
+                .unwrap();
+            if last < 300 {
+                continue;
+            }
+            let picks = sample(20);
+            assert_eq!(picks.len(), 20);
+            assert_eq!((picks[0], picks[19]), (1, last));
+            let widest = picks.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+            assert!(widest <= 2 * (last / 19 + 1), "gap {widest} at {last}");
+            if last > 300 {
+                added += picks
+                    .iter()
+                    .filter(|id| {
+                        conn.query_row(
+                            "SELECT NOT EXISTS (SELECT 1 FROM embeddings WHERE chunk_id = ?)",
+                            [id],
+                            |r| r.get::<_, bool>(0),
+                        )
+                        .unwrap()
+                    })
+                    .count();
+            }
+            conn.execute("DELETE FROM embeddings", []).unwrap();
+            for id in &picks {
+                conn.execute("INSERT INTO embeddings VALUES (?)", params![id])
+                    .unwrap();
+            }
+            assert_eq!(sample(20), picks);
+        }
+        assert!(
+            added <= 200,
+            "{added} vectors recomputed for 100 new chunks"
+        );
+        assert_eq!(sample(1), [1]);
     }
 }

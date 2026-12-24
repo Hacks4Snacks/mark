@@ -254,21 +254,78 @@
 
       <!-- ASK VIEW -->
       <div id="askView" hidden>
-        <div class="ask-head">
-          <div class="ask-head-text">
-            <h2><span class="ask-head-icon bi" data-icon="sparkles" data-icon-size="20"></span> Ask your history</h2>
-            <p class="ask-sub">Answers stay local and are grounded only in your indexed conversations. Narrative answers use your local LLM.</p>
-          </div>
-          <span id="askModel" class="ask-model"></span>
+        <div id="askProviders" class="segmented" role="group" aria-label="Ask provider" hidden>
+          <button id="askLocalProvider" type="button" class="active" aria-pressed="true"><span class="bi" data-icon="cpu"></span>Local (Ollama)</button>
+          <button id="askCopilotProvider" type="button" aria-pressed="false"><span class="bi" data-icon="bot"></span>GitHub Copilot</button>
         </div>
-        <form class="ask-form" id="askForm">
-          <textarea id="askInput" rows="2" placeholder="Ask a question about your past conversations... (Enter to send, Shift+Enter for a new line)" autocomplete="off" spellcheck="false"></textarea>
-          <button class="btn btn-primary" id="askSend" type="submit">Ask</button>
-        </form>
-        <div id="askStatus" class="ask-status" hidden></div>
-        <div id="askExamples" class="ask-examples" hidden></div>
-        <div id="askSources" class="ask-sources" hidden></div>
-        <div id="askAnswer" class="ask-answer md" hidden></div>
+        <div id="askLocal">
+          <div class="ask-head">
+            <div class="ask-head-text">
+              <h2><span class="ask-head-icon bi" data-icon="sparkles" data-icon-size="20"></span> Ask your history</h2>
+              <p class="ask-sub">Answers stay local and are grounded only in your indexed conversations. Narrative answers use your local LLM.</p>
+            </div>
+            <span id="askModel" class="ask-model"></span>
+          </div>
+          <form class="ask-form" id="askForm">
+            <textarea id="askInput" rows="2" placeholder="Ask a question about your past conversations... (Enter to send, Shift+Enter for a new line)" autocomplete="off" spellcheck="false"></textarea>
+            <button class="btn btn-primary" id="askSend" type="submit">Ask</button>
+          </form>
+          <div id="askStatus" class="ask-status" hidden></div>
+          <div id="askExamples" class="ask-examples" hidden></div>
+          <div id="askSources" class="ask-sources" hidden></div>
+          <div id="askAnswer" class="ask-answer md" hidden></div>
+        </div>
+        <section id="copilotView" aria-labelledby="cpTitle" hidden>
+          <div class="ask-head">
+            <div class="ask-head-text">
+              <h2 id="cpTitle"><span class="ask-head-icon bi" data-icon="bot" data-icon-size="21"></span>GitHub Copilot</h2>
+              <p class="ask-sub">Messages and approved excerpts go to GitHub Copilot and may count toward your plan limits.</p>
+            </div>
+          </div>
+          <div id="cpLogin" class="cp-row">
+            <button type="button" class="btn btn-primary" id="cpSignIn">Sign in with GitHub</button>
+            <span class="muted">No archive access</span>
+            <div class="cp-row" id="cpDevice" hidden>
+              <code id="cpCode"></code>
+              <a class="btn" href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">Enter code on GitHub <span class="bi" data-icon="arrow-right"></span></a>
+            </div>
+            <button type="button" class="btn" id="cpCancel" hidden>Cancel</button>
+          </div>
+          <div id="cpConnected" hidden>
+            <div class="cp-row">
+              <span id="cpAccount"></span>
+              <button type="button" class="btn" id="cpNew"><span class="bi" data-icon="plus"></span> New chat</button>
+              <button type="button" class="btn btn-ghost" id="cpSignOut">Sign out</button>
+            </div>
+            <div class="cp-row cp-access">
+              <span id="cpAccess">No archive access</span>
+              <details id="cpApproved" hidden>
+                <summary></summary>
+                <div></div>
+              </details>
+              <button type="button" class="btn btn-ghost" id="cpPick" aria-expanded="false" aria-controls="cpPicker"><span class="bi" data-icon="paperclip"></span><span id="cpPickLabel">Share history</span></button>
+              <button type="button" class="btn btn-ghost" id="cpRevoke" title="Revoke access and start a new chat" hidden><span class="bi" data-icon="x"></span> Revoke access</button>
+            </div>
+            <div id="cpPicker" hidden>
+              <form id="cpPreviewForm" autocomplete="off">
+                <label>Scope<select id="cpKind"><option value="collection">Collection</option><option value="repository">Repository</option><option value="session">Session</option></select></label>
+                <label id="cpFilterLabel" hidden>Find session<input id="cpFilter" type="search" placeholder="Title or keywords"></label>
+                <label>Share from<select id="cpTarget" required></select></label>
+                <label>Evidence query<input id="cpQuery" required maxlength="2000" placeholder="Error, file or topic"></label>
+                <button class="btn" id="cpPreview" type="submit"><span class="bi" data-icon="eye"></span> Preview</button>
+              </form>
+              <div id="cpPassages"></div>
+              <button type="button" class="btn" id="cpApprove" hidden>Share selected excerpts</button>
+            </div>
+            <div id="cpTranscript" role="log" aria-label="Copilot conversation"></div>
+            <form class="ask-form" id="cpForm">
+              <textarea id="cpInput" rows="2" maxlength="2000" placeholder="Message GitHub Copilot" aria-label="Message GitHub Copilot" autocomplete="off" spellcheck="false" required></textarea>
+              <button type="submit" class="btn btn-primary" id="cpSend">Send <span class="bi" data-icon="arrow-right"></span></button>
+              <button type="button" class="btn" id="cpStop" hidden><span class="bi" data-icon="x"></span> Stop</button>
+            </form>
+          </div>
+          <p id="cpNotice" role="status" hidden></p>
+        </section>
       </div>
     </section>
   </main>

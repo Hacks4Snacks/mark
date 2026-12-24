@@ -382,13 +382,10 @@ pub fn cleanup_unreferenced(conn: &Connection, cfg: &Config) {
     ) && let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0))
     {
         for p in rows.flatten() {
-            if let Ok(c) = fs::canonicalize(&p) {
-                referenced.insert(c);
-            } else {
-                referenced.insert(PathBuf::from(p));
-            }
+            referenced.insert(PathBuf::from(p));
         }
     }
+    let mut resolved: Option<HashSet<PathBuf>> = None;
 
     for dir in [snapshot_root(cfg), cfg.uploads_dir.clone()] {
         if !dir.is_dir() {
@@ -399,11 +396,18 @@ pub fn cleanup_unreferenced(conn: &Connection, cfg: &Config) {
             .into_iter()
             .flatten()
         {
-            if !entry.file_type().is_file() {
+            if !entry.file_type().is_file() || referenced.contains(entry.path()) {
                 continue;
             }
+            // Resolving every path is slow, so only do it once a literal match has failed.
+            let resolved = resolved.get_or_insert_with(|| {
+                referenced
+                    .iter()
+                    .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+                    .collect()
+            });
             let p = fs::canonicalize(entry.path()).unwrap_or_else(|_| entry.path().to_path_buf());
-            if !referenced.contains(&p) {
+            if !resolved.contains(&p) {
                 let _ = fs::remove_file(entry.path());
             }
         }

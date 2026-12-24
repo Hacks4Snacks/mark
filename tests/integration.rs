@@ -14,6 +14,7 @@ use tower::ServiceExt;
 
 use mark::api::{AppState, build_router};
 use mark::config::{Config, SourceConfig};
+use mark::db::schema::SESSION_FTS_ROWS;
 use mark::mcp::McpServer;
 
 async fn send_json(
@@ -1546,6 +1547,106 @@ async fn ranked_collection_preview_and_ask_use_visible_overrides() {
     assert_eq!(manual["membership_policy"]["kind"], "manual");
     assert_eq!(manual["count"], 1);
     assert_eq!(manual["members"][0]["id"], "chatgpt-postgres");
+}
+
+#[test]
+fn resync_replans_only_the_changed_session() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("vscode");
+    seed_vscode_fixture(&root);
+    let mut cfg = Config::for_data_dir(tmp.path().join("data"));
+    cfg.max_embed_chunks_per_session = 2;
+    disable_all_sources(&mut cfg);
+    cfg.source_overrides.insert(
+        "vscode".into(),
+        SourceConfig {
+            roots: vec![root.clone()],
+            ..SourceConfig::new("vscode")
+        },
+    );
+    let state = AppState::new(cfg).unwrap();
+    let conn = state.db.conn().unwrap();
+    let vectors = |session: &str| -> Vec<i64> {
+        conn.prepare("SELECT chunk_id FROM embeddings WHERE session_id = ? ORDER BY 1")
+            .unwrap()
+            .query_map([session], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    state.ingest.ingest_all(false, true, None).unwrap();
+    let (untouched, stale) = (vectors("vs-sess-1"), vectors("vs-sess-2"));
+    assert_eq!((untouched.len(), stale.len()), (2, 2));
+
+    let path = root.join("ws-demo-1/chatSessions/vs-sess-2.jsonl");
+    for turn in 2..5 {
+        let event = json!({"kind": 2, "k": ["requests"], "v": [{
+            "requestId": format!("r{turn}"),
+            "message": {"text": format!("Follow-up question {turn}")},
+            "response": [{"value": format!("Follow-up answer {turn}")}],
+        }]});
+        let log = fs::read_to_string(&path).unwrap();
+        fs::write(&path, format!("{log}\n{event}")).unwrap();
+        let res = state.ingest.ingest_all(false, true, None).unwrap();
+        assert_eq!(res["updated"], 1, "{res}");
+
+        assert_eq!(vectors("vs-sess-1"), untouched);
+        assert!(vectors("vs-sess-2").iter().all(|id| !stale.contains(id)));
+        let coverage = &state.ingest.semantic_status(true).unwrap()["coverage"];
+        assert_eq!(coverage["pending_chunks"], 0, "{coverage}");
+        assert_eq!(coverage["stored_vectors"], coverage["eligible_chunks"]);
+        let full_text_rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM search_index", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(coverage["total_chunks"], full_text_rows);
+        assert_eq!(coverage["keyword_chunks"], full_text_rows);
+    }
+
+    let plan: Vec<String> = conn
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN DELETE FROM search_index WHERE {SESSION_FTS_ROWS}"
+        ))
+        .unwrap()
+        .query_map(["vs-sess-2"], |row| row.get(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(
+        plan.iter().any(|step| step.contains("idx_search_session")),
+        "{plan:?}"
+    );
+}
+
+#[test]
+fn attachment_cleanup_removes_only_unreferenced_files() {
+    let tmp = tempdir().unwrap();
+    let cfg = Config::for_data_dir(tmp.path().join("data"));
+    let state = AppState::new(cfg.clone()).unwrap();
+    let stored = cfg.data_dir.join("attachments/session");
+    fs::create_dir_all(&stored).unwrap();
+    let alias = tmp.path().join("alias");
+    std::os::unix::fs::symlink(&cfg.data_dir, &alias).unwrap();
+    for name in ["direct", "aliased", "orphan"] {
+        fs::write(stored.join(name), name).unwrap();
+    }
+
+    let conn = state.db.conn().unwrap();
+    conn.execute("INSERT INTO sessions(id) VALUES ('s')", [])
+        .unwrap();
+    for path in [
+        stored.join("direct"),
+        alias.join("attachments/session/aliased"),
+    ] {
+        conn.execute(
+            "INSERT INTO documents(session_id, stored_path, storage_kind) VALUES ('s', ?, 'managed')",
+            [path.to_string_lossy()],
+        )
+        .unwrap();
+    }
+    mark::attachments::cleanup_unreferenced(&conn, &cfg);
+    assert!(stored.join("direct").exists());
+    assert!(stored.join("aliased").exists());
+    assert!(!stored.join("orphan").exists());
 }
 
 #[tokio::test]

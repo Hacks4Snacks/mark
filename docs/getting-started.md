@@ -8,10 +8,10 @@ knowledge base. This guide gets you from zero to a running archive.
 - **Rust toolchain** (Edition 2024 / Rust 1.85+) if building from source, or a
   prebuilt release binary / Docker image.
 - A modern browser (the UI is embedded in the binary and served locally).
-- *Optional:* [Ollama](https://ollama.com) if you want the natural-language
-  **Ask** feature.
+- *Optional:* [Ollama](https://ollama.com) for local narrative answers, or
+  the separate [GitHub Copilot preview](ask.md#github-copilot-preview).
 
-Everything runs locally. No account, API key, or network connection is required.
+Local search does not require an account or API key.
 
 ## Install & run
 
@@ -78,7 +78,7 @@ consistent read-only snapshot.
     independently curated answers and snippets.
   - **Usage** — spend, duration and token analytics.
   - **Sources** — source paths, sync history, index coverage, and retry controls.
-  - **Ask** — natural-language Q&A (off by default; needs `MARK_ENABLE_ASK=1` and a local LLM).
+  - **Ask** — local analytics, Ollama or optional Copilot chat (off by default; needs `MARK_ENABLE_ASK=1`).
   - **Add** — drop in a note or file.
   - **⟳** — re-scan now.
   - **theme** — toggle light/dark.

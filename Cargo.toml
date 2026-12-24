@@ -20,16 +20,19 @@ path = "src/bin/mark_mcp.rs"
 
 [features]
 default = ["semantic"]
+copilot = ["dep:copilot-sdk", "dep:async-trait"]
 # Enables local ONNX transformer embeddings + cross-encoder reranking via fastembed-rs.
 semantic = ["dep:fastembed", "dep:ort"]
 
 [dependencies]
 anyhow = "1"
+async-trait = { version = "0.1", optional = true }
 axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.23"
 blake2 = "0.11"
 chrono = { version = "0.4", features = ["serde"] }
 comrak = { version = "1.4", default-features = false }
+copilot-sdk = { version = "=2.0.16", default-features = false, features = ["local-runtime", "network-forwarding"], optional = true }
 dirs = "7"
 fastembed = { version = "4", default-features = false, features = ["ort-download-binaries", "hf-hub-rustls-tls"], optional = true }
 fs2 = "0.4"

@@ -12,6 +12,9 @@ CARGO_ARGS=(--release --bin mark)
 if [ "${MARK_SKIP_SEMANTIC:-0}" = "1" ]; then
   CARGO_ARGS+=(--no-default-features)
 fi
+if [[ "${MARK_ENABLE_COPILOT:-0}" = "1" ]]; then
+  CARGO_ARGS+=(--features copilot)
+fi
 
 cargo build "${CARGO_ARGS[@]}"
 exec ./target/release/mark "$@"
